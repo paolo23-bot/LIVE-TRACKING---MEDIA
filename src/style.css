@@ -14067,22 +14067,86 @@ button:disabled {
   .driver-settings-popover {
     position: fixed;
     z-index: 1450;
-    top: 72px;
-    right: auto;
-    left: 50%;
-    width: min(350px, calc(100vw - 24px));
-    max-height: calc(100vh - 84px);
-    max-height: calc(100dvh - 84px);
-    transform: translateX(-50%);
+    top: 64px;
+    right: 8px;
+    left: 8px;
+    width: auto;
+    max-height: calc(100vh - 72px);
+    max-height: calc(100dvh - 72px);
+    padding: 14px;
+    border-radius: 14px;
+    transform: none;
+  }
+
+  .driver-settings-popover-heading {
+    align-items: flex-start;
+  }
+
+  .driver-settings-popover-heading h2 {
+    font-size: 1rem;
+  }
+
+  .driver-settings-popover-heading span {
+    font-size: 0.68rem;
+  }
+
+  .driver-settings-close {
+    min-height: 34px;
+    padding: 0 10px;
+    font-size: 0.68rem;
+  }
+
+  .driver-settings-intro {
+    margin: 12px 0;
+    font-size: 0.78rem;
+    line-height: 1.45;
   }
 
   .driver-settings-details {
     grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .driver-settings-details > div {
+    padding: 10px;
+  }
+
+  .driver-settings-details dt {
+    font-size: 0.68rem;
   }
 
   .driver-settings-details dd {
     text-align: left;
     overflow-wrap: anywhere;
+    font-size: 0.76rem;
+  }
+
+  .driver-settings-edit-name,
+  .driver-settings-save {
+    min-height: 36px;
+    font-size: 0.68rem;
+  }
+
+  .driver-settings-edit-name {
+    width: 100%;
+  }
+
+  .driver-name-edit-form label {
+    font-size: 0.68rem;
+  }
+
+  .driver-name-edit-form input {
+    min-height: 42px;
+    font-size: 16px;
+  }
+
+  .driver-name-edit-actions {
+    gap: 8px;
+  }
+
+  .driver-name-edit-actions .driver-settings-close,
+  .driver-name-edit-actions .driver-settings-save {
+    flex: 1 1 0;
   }
 }
 
