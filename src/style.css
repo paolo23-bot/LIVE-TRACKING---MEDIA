@@ -682,17 +682,6 @@ button {
   flex-wrap: wrap;
 }
 
-.vehicle-capacity-filter {
-  flex: 0 1 220px;
-  min-width: 190px;
-}
-
-.vehicle-capacity-filter input {
-  min-height: 40px;
-  padding: 8px 10px;
-  font-size: 0.8rem;
-}
-
 .vehicle-assigned-vehicles-button {
   display: inline-flex;
   min-height: 40px;

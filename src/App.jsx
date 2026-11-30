@@ -978,10 +978,8 @@ function App() {
   const [vehicleDraft, setVehicleDraft] = useState({
     plateNumber: '',
     model: '',
-    vehicleType: '',
-    capacity: '4'
+    vehicleType: ''
   });
-  const [vehicleCapacityFilter, setVehicleCapacityFilter] = useState('');
   const [editingVehicle, setEditingVehicle] = useState(null);
   const [isAssignedVehiclesModalOpen, setIsAssignedVehiclesModalOpen] = useState(false);
   const [assignedVehicleMaintenanceBusyId, setAssignedVehicleMaintenanceBusyId] = useState(null);
@@ -1013,6 +1011,8 @@ function App() {
   const activeTrackingSchedules = useMemo(() => userData.schedules.filter(
     (trip) => ['outbound', 'at_destination', 'returning'].includes(trip.status)
   ), [userData.schedules]);
+  const activeTrackingScheduleIds = activeTrackingSchedules.map((trip) => trip.id);
+  const activeTrackingScheduleKey = activeTrackingScheduleIds.join(',');
   const activeDriverSchedules = useMemo(
     () => activeDriverTrip ? [activeDriverTrip] : [],
     [activeDriverTrip]
@@ -1764,6 +1764,50 @@ function App() {
       supabase.removeChannel(channel);
     };
   }, [userData.profile?.id, playNotificationSound]);
+
+  useEffect(() => {
+    const profileId = userData.profile?.id;
+    if (
+      !supabase
+      || !profileId
+      || userData.profile?.role === 'driver'
+      || !activeTrackingScheduleIds.length
+    ) return undefined;
+
+    let isMounted = true;
+    let isLoading = false;
+    const refreshVisibleLocations = async () => {
+      if (isLoading) return;
+      isLoading = true;
+
+      try {
+        const { data, error } = await supabase
+          .from('vehicle_locations')
+          .select('*')
+          .in('trip_schedule_id', activeTrackingScheduleIds)
+          .order('recorded_at', { ascending: false })
+          .limit(200);
+        if (error) throw error;
+
+        if (isMounted) {
+          setUserData((current) => ({
+            ...current,
+            locations: (data || []).reduce(mergeVehicleLocation, current.locations)
+          }));
+        }
+      } catch (error) {
+        console.error('Could not refresh live vehicle locations:', error.message);
+      } finally {
+        isLoading = false;
+      }
+    };
+
+    const intervalId = window.setInterval(refreshVisibleLocations, 5000);
+    return () => {
+      isMounted = false;
+      window.clearInterval(intervalId);
+    };
+  }, [userData.profile?.id, userData.profile?.role, activeTrackingScheduleKey]);
 
   useEffect(() => {
     if (!activeDriverTrip || !supabase) {
@@ -2628,7 +2672,6 @@ function App() {
     const activeVehicleIds = getActiveVehicleIds(userData.schedules);
     const availableVehicle = userData.vehicles.find((vehicle) => (
       isVehicleAvailableForAssignment(vehicle, activeVehicleIds)
-      && Number(vehicle.capacity) === Number(ticket.passenger_count)
     ));
     setWorkflowError('');
     setAssignmentTicket(ticket);
@@ -3032,8 +3075,7 @@ function App() {
       const vehicleValues = {
         plate_number: vehicleDraft.plateNumber.trim().toUpperCase(),
         model: vehicleDraft.model.trim().toUpperCase(),
-        vehicle_type: vehicleDraft.vehicleType.trim().toUpperCase() || 'Vehicle',
-        capacity: Number(vehicleDraft.capacity)
+        vehicle_type: vehicleDraft.vehicleType.trim().toUpperCase() || 'Vehicle'
       };
       const { data, error } = editingVehicle
         ? await supabase.from('vehicles').update(vehicleValues).eq('id', editingVehicle.id).select('id').single()
@@ -3042,7 +3084,7 @@ function App() {
       if (!editingVehicle && !data?.id) throw new Error('The new vehicle could not be identified.');
       if (!editingVehicle) setHighlightedVehicleId(data.id);
 
-      setVehicleDraft({ plateNumber: '', model: '', vehicleType: '', capacity: '4' });
+      setVehicleDraft({ plateNumber: '', model: '', vehicleType: '' });
       setEditingVehicle(null);
       setRefreshKey((key) => key + 1);
     } catch (error) {
@@ -3058,14 +3100,13 @@ function App() {
     setVehicleDraft({
       plateNumber: vehicle.plate_number.toUpperCase(),
       model: vehicle.model.toUpperCase(),
-      vehicleType: vehicle.vehicle_type.toUpperCase(),
-      capacity: String(vehicle.capacity)
+      vehicleType: vehicle.vehicle_type.toUpperCase()
     });
   };
 
   const handleCancelVehicleEdit = () => {
     setEditingVehicle(null);
-    setVehicleDraft({ plateNumber: '', model: '', vehicleType: '', capacity: '4' });
+    setVehicleDraft({ plateNumber: '', model: '', vehicleType: '' });
     setVehicleError('');
   };
 
@@ -6729,10 +6770,6 @@ function App() {
       ['available', 'under_maintenance'].includes(vehicle.status)
       && !activeVehicleIds.has(vehicle.id)
     ));
-    const filteredManagedVehicles = managedVehicles.filter((vehicle) => (
-      !vehicleCapacityFilter.trim()
-      || String(vehicle.capacity) === vehicleCapacityFilter.trim()
-    ));
     const scheduledTrips = userData.schedules.filter((trip) => trip.status === 'scheduled');
     const approvedTicketHistory = userData.tickets
       .filter((ticket) => ['approved', 'confirmed', 'completed'].includes(
@@ -7775,12 +7812,12 @@ function App() {
                           disabled={
                             workflowBusy
                             || !userData.drivers.length
-                            || !availableVehicles.some((vehicle) => Number(vehicle.capacity) === Number(ticket.passenger_count))
+                            || !availableVehicles.length
                           }
                           title={!userData.drivers.length
                             ? 'Add a Driver account first.'
-                            : !availableVehicles.some((vehicle) => Number(vehicle.capacity) === Number(ticket.passenger_count))
-                              ? `Add an available vehicle with capacity for exactly ${ticket.passenger_count} passenger(s).`
+                            : !availableVehicles.length
+                              ? 'Add an available vehicle first.'
                             : ''}
                         >
                           Approve and assign
@@ -8037,49 +8074,18 @@ function App() {
                     />
                   </label>
                 </div>
-                <div className="form-row">
-                  <label>
-                    Vehicle type
-                    <input
-                      value={vehicleDraft.vehicleType}
-                      onChange={(event) => setVehicleDraft({ ...vehicleDraft, vehicleType: event.target.value.toUpperCase() })}
-                      autoCapitalize="characters"
-                      maxLength={50}
-                      placeholder="Van, bus, sedan…"
-                    />
-                  </label>
-                  <label>
-                    Passenger capacity
-                    <input
-                      type="number"
-                      min="1"
-                      max="100"
-                      step="1"
-                      value={vehicleDraft.capacity}
-                      onChange={(event) => setVehicleDraft({ ...vehicleDraft, capacity: event.target.value })}
-                      required
-                    />
-                  </label>
-                </div>
+                <label>
+                  Vehicle type
+                  <input
+                    value={vehicleDraft.vehicleType}
+                    onChange={(event) => setVehicleDraft({ ...vehicleDraft, vehicleType: event.target.value.toUpperCase() })}
+                    autoCapitalize="characters"
+                    maxLength={50}
+                    placeholder="Van, bus, sedan…"
+                  />
+                </label>
                 {vehicleError && <p className="form-message error-message" role="alert">{vehicleError}</p>}
                 <div className="vehicle-form-actions">
-                  <label className="vehicle-capacity-filter">
-                    Filter vehicles by capacity
-                    <input
-                      type="number"
-                      min="1"
-                      max="100"
-                      step="1"
-                      inputMode="numeric"
-                      value={vehicleCapacityFilter}
-                      onChange={(event) => setVehicleCapacityFilter(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter') event.preventDefault();
-                      }}
-                      placeholder="e.g. 4"
-                      aria-label="Filter vehicles by passenger capacity"
-                    />
-                  </label>
                   <button
                     type="button"
                     className="secondary-btn vehicle-assigned-vehicles-button"
@@ -8107,7 +8113,7 @@ function App() {
                 </div>
               </form>
               <div className="history-list">
-                {filteredManagedVehicles.length ? filteredManagedVehicles.map((vehicle) => {
+                {managedVehicles.length ? managedVehicles.map((vehicle) => {
                   const isNewVehicle = highlightedVehicleId === vehicle.id;
                   const isUnderMaintenance = vehicle.status === 'under_maintenance';
                   return (
@@ -8121,7 +8127,7 @@ function App() {
                           <strong>{vehicle.plate_number} · {vehicle.model}</strong>
                           {isNewVehicle && <span className="vehicle-new-badge">NEW</span>}
                         </div>
-                        <small>{vehicle.vehicle_type} · capacity {vehicle.capacity}</small>
+                        <small>{vehicle.vehicle_type}</small>
                       </div>
                       <div className="vehicle-history-actions">
                         <span>{vehicle.status.replaceAll('_', ' ')}</span>
@@ -8160,9 +8166,7 @@ function App() {
                   );
                 }) : (
                   <p className="empty-state">
-                    {vehicleCapacityFilter.trim()
-                      ? `No available or under-maintenance vehicles have a capacity of ${vehicleCapacityFilter.trim()}.`
-                      : 'No available or under-maintenance vehicles are currently listed.'}
+                    No available or under-maintenance vehicles are currently listed.
                   </p>
                 )}
               </div>
@@ -8840,7 +8844,6 @@ function App() {
                   >
                     <option value="">Select an available vehicle</option>
                     {userData.vehicles
-                      .filter((vehicle) => Number(vehicle.capacity) === Number(assignmentTicket.passenger_count))
                       .map((vehicle) => {
                         const canSelectVehicle = availableVehicleIds.has(vehicle.id);
                         const unavailableReason = vehicle.status === 'under_maintenance'
@@ -8852,7 +8855,7 @@ function App() {
                               : '';
                         return (
                           <option key={vehicle.id} value={vehicle.id} disabled={!canSelectVehicle}>
-                            {vehicle.plate_number} · {vehicle.model} · capacity {vehicle.capacity}
+                            {vehicle.plate_number} · {vehicle.model}
                             {unavailableReason}
                           </option>
                         );
@@ -8860,7 +8863,6 @@ function App() {
                   </select>
                   {userData.vehicles.some((vehicle) => (
                     vehicle.status === 'under_maintenance'
-                    && Number(vehicle.capacity) === Number(assignmentTicket.passenger_count)
                   )) && (
                     <small>Vehicles under maintenance are disabled and cannot be assigned.</small>
                   )}
