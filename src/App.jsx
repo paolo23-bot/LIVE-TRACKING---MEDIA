@@ -33,6 +33,7 @@ import {
   Phone,
   Search,
   Settings,
+  Shield,
   ShieldCheck,
   Sun,
   Wrench,
@@ -105,6 +106,23 @@ const isVehicleAvailableForAssignment = (vehicle, activeVehicleIds) => (
   ['available', 'scheduled'].includes(vehicle.status)
   && !activeVehicleIds.has(vehicle.id)
 );
+const getAvailableVehiclesForDate = (vehicles, schedules, scheduledDate) => {
+  if (!scheduledDate) return [];
+
+  const activeVehicleIds = getActiveVehicleIds(schedules);
+  const assignedVehicleIds = new Set(schedules
+    .filter((trip) => (
+      trip.scheduled_date === scheduledDate
+      && trip.vehicle_id
+      && assignedVehicleScheduleStatuses.has(trip.status)
+    ))
+    .map((trip) => trip.vehicle_id));
+
+  return vehicles.filter((vehicle) => (
+    isVehicleAvailableForAssignment(vehicle, activeVehicleIds)
+    && !assignedVehicleIds.has(vehicle.id)
+  ));
+};
 
 const mergeVehicleLocation = (locations, location) => [
   location,
@@ -206,7 +224,8 @@ const emptyAccountDraft = {
 };
 
 const emptyRegistrationDraft = {
-  idPhoto: null
+  idPhoto: null,
+  role: 'user'
 };
 
 const emptyRegistrationReviewDraft = {
@@ -352,6 +371,15 @@ const formatDate = (value) => {
     : new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(date);
 };
 
+const dateKeyToLocalDate = (value) => {
+  const [year, month, day] = String(value).split('-').map(Number);
+  return new Date(year, month - 1, day);
+};
+
+const localDateToDateKey = (date) => (
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+);
+
 const formatTime = (value) => {
   if (!value) return '—';
   const date = new Date(value);
@@ -359,6 +387,10 @@ const formatTime = (value) => {
     ? String(value)
     : new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' }).format(date);
 };
+
+const formatTripLogTimestamp = (value) => (
+  value ? `${formatDate(value)} · ${formatTime(value)}` : ''
+);
 
 const isValidPhoneNumber = (value) => {
   const phoneNumber = value.trim();
@@ -717,6 +749,9 @@ function App() {
   const [dbStatus, setDbStatus] = useState('Checking Supabase connection...');
   const [userData, setUserData] = useState(emptyUserData);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [guardTripFilter, setGuardTripFilter] = useState('all');
+  const [guardTripSearchInput, setGuardTripSearchInput] = useState('');
+  const [guardTripSearch, setGuardTripSearch] = useState('');
   const [authRole, setAuthRole] = useState('user');
   const [authMode, setAuthMode] = useState('welcome');
   const [registrationDraft, setRegistrationDraft] = useState(emptyRegistrationDraft);
@@ -747,7 +782,8 @@ function App() {
     purpose: '',
     travelDate: '',
     departureTime: '',
-    passengerCount: '1'
+    passengerCount: '1',
+    passengerNames: ['']
   });
   const [bookingBusy, setBookingBusy] = useState(false);
   const [bookingError, setBookingError] = useState('');
@@ -786,7 +822,6 @@ function App() {
   const [adminPasswordError, setAdminPasswordError] = useState('');
   const [adminPasswordSuccess, setAdminPasswordSuccess] = useState('');
 
-  const [adminSearchQuery, setAdminSearchQuery] = useState('');
   const [scheduleExportDate, setScheduleExportDate] = useState(
     () => toLocalDateTimeInput(new Date()).slice(0, 10)
   );
@@ -797,6 +832,11 @@ function App() {
   const [isApprovedTicketHistoryOpen, setIsApprovedTicketHistoryOpen] = useState(false);
   const [approvedTicketHistoryFrom, setApprovedTicketHistoryFrom] = useState('');
   const [approvedTicketHistoryTo, setApprovedTicketHistoryTo] = useState('');
+  const [isApprovedTicketHistoryDatePickerOpen, setIsApprovedTicketHistoryDatePickerOpen] = useState(false);
+  const [approvedTicketHistoryCalendarMonth, setApprovedTicketHistoryCalendarMonth] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
   const [approvedTicketHistorySearch, setApprovedTicketHistorySearch] = useState('');
   const [scheduleStatusFilters, setScheduleStatusFilters] = useState({
     scheduled: true,
@@ -816,10 +856,12 @@ function App() {
   const [adminNavSeenCountsByProfile, setAdminNavSeenCountsByProfile] = useState(loadAdminNavSeenCounts);
   const [adminSeenTicketRequestsByProfile, setAdminSeenTicketRequestsByProfile] = useState(loadAdminSeenTicketRequests);
   const [activeDriverNav, setActiveDriverNav] = useState(() => (
-    ['overview', 'tickets', 'requests', 'personal-leave'].includes(window.location.hash.slice(1))
+    ['overview', 'tickets', 'requests', 'personal-leave', 'accomplishments'].includes(window.location.hash.slice(1))
       ? window.location.hash.slice(1)
       : 'overview'
   ));
+  const [driverAccomplishmentYear, setDriverAccomplishmentYear] = useState('');
+  const [driverAccomplishmentMonth, setDriverAccomplishmentMonth] = useState('');
   const [isDriverSettingsOpen, setIsDriverSettingsOpen] = useState(false);
   const [isEditingDriverName, setIsEditingDriverName] = useState(false);
   const [driverNameDraft, setDriverNameDraft] = useState('');
@@ -962,6 +1004,18 @@ function App() {
   const [rejectionTicket, setRejectionTicket] = useState(null);
   const [rejectionReason, setRejectionReason] = useState('');
   const [viewingTicket, setViewingTicket] = useState(null);
+  const [editingTicketDetailsId, setEditingTicketDetailsId] = useState(null);
+  const [ticketDetailsTravelDateDraft, setTicketDetailsTravelDateDraft] = useState('');
+  const [ticketDetailsPassengerCountDraft, setTicketDetailsPassengerCountDraft] = useState('');
+  const [ticketDetailsPassengerNamesDraft, setTicketDetailsPassengerNamesDraft] = useState([]);
+  const [ticketDetailsEditBusy, setTicketDetailsEditBusy] = useState(false);
+  const [ticketDetailsEditError, setTicketDetailsEditError] = useState('');
+  const [ticketDetailsEditMessage, setTicketDetailsEditMessage] = useState('');
+  const [editingTicketRequesterId, setEditingTicketRequesterId] = useState('');
+  const [selectedRequesterUserIdDraft, setSelectedRequesterUserIdDraft] = useState('');
+  const [requesterAssignmentBusy, setRequesterAssignmentBusy] = useState(false);
+  const [requesterAssignmentError, setRequesterAssignmentError] = useState('');
+  const [requesterAssignmentMessage, setRequesterAssignmentMessage] = useState('');
   const [editingSchedule, setEditingSchedule] = useState(null);
   const [scheduleEditDraft, setScheduleEditDraft] = useState({ driverId: '' });
   const [scheduleEditBusy, setScheduleEditBusy] = useState(false);
@@ -1071,7 +1125,7 @@ function App() {
     const syncDriverPageFromHash = () => {
       const hash = window.location.hash.slice(1);
       setActiveDriverNav(
-        ['overview', 'tickets', 'requests', 'personal-leave'].includes(hash)
+        ['overview', 'tickets', 'requests', 'personal-leave', 'accomplishments'].includes(hash)
           ? hash
           : 'overview'
       );
@@ -1199,7 +1253,7 @@ function App() {
   }, [isAdminMapExpanded, updateAdminMapExpanded]);
   const profileBackedAccounts = userData.profile?.role === 'admin'
     ? userData.profiles
-      .filter((profile) => ['user', 'driver', 'admin'].includes(profile.role))
+      .filter((profile) => ['user', 'driver', 'admin', 'guard'].includes(profile.role))
       .filter((profile) => !createdAccounts.some((account) => (
         account.auth_user_id === profile.id
         || String(account.username || '').trim().toLowerCase()
@@ -1449,14 +1503,14 @@ function App() {
         const user = session.user;
         let profileQuery = await supabase
           .from('profiles')
-          .select('id, full_name, first_name, middle_name, last_name, suffix, phone_number, named_phone_numbers, avatar_path, role')
+          .select('id, full_name, first_name, middle_name, last_name, suffix, phone_number, named_phone_numbers, avatar_path, role, department')
           .eq('id', user.id)
           .limit(1);
         let { data: profiles, error: profileError } = profileQuery;
         if (profileError?.message?.includes('named_phone_numbers') && profileError.message.includes('does not exist')) {
           profileQuery = await supabase
             .from('profiles')
-            .select('id, full_name, first_name, middle_name, last_name, suffix, phone_number, avatar_path, role')
+            .select('id, full_name, first_name, middle_name, last_name, suffix, phone_number, avatar_path, role, department')
             .eq('id', user.id)
             .limit(1);
           ({ data: profiles, error: profileError } = profileQuery);
@@ -1511,7 +1565,11 @@ function App() {
           : leaveRequestsQuery;
 
         let ticketsQuery = supabase.from('tickets').select('*').order('created_at', { ascending: false });
-        if (profile.role !== 'admin') ticketsQuery = ticketsQuery.eq('user_id', profile.id);
+        if (profile.role === 'guard') {
+          ticketsQuery = ticketsQuery.in('status', ['approved', 'completed']);
+        } else if (profile.role !== 'admin') {
+          ticketsQuery = ticketsQuery.eq('user_id', profile.id);
+        }
 
         let schedulesQuery = supabase
           .from('trip_schedules')
@@ -1519,7 +1577,7 @@ function App() {
           .order('departure_at', { ascending: false });
         if (profile.role === 'driver') {
           schedulesQuery = schedulesQuery.or(`requester_id.eq.${profile.id},driver_id.eq.${profile.id}`);
-        } else if (profile.role !== 'admin') {
+        } else if (profile.role !== 'admin' && profile.role !== 'guard') {
           schedulesQuery = schedulesQuery.eq('requester_id', profile.id);
         }
 
@@ -1577,7 +1635,9 @@ function App() {
           visibleProfiles = requesterProfiles || [];
         }
 
-        const activeScheduleIds = (schedulesResult.data || [])
+        const activeScheduleIds = profile.role === 'guard'
+          ? []
+          : (schedulesResult.data || [])
           .filter((trip) => ['outbound', 'at_destination', 'returning'].includes(trip.status))
           .map((trip) => trip.id);
         const locationsResult = activeScheduleIds.length
@@ -1983,7 +2043,7 @@ function App() {
       if (profile && String(profile.role || '').toLowerCase() !== authRole) {
         const accountRole = String(profile.role || '').toLowerCase();
         const selectedPortal = `${authRole.charAt(0).toUpperCase()}${authRole.slice(1)}`;
-        const accountPortal = ['user', 'admin', 'driver'].includes(accountRole)
+        const accountPortal = ['user', 'admin', 'driver', 'guard'].includes(accountRole)
           ? `${accountRole.charAt(0).toUpperCase()}${accountRole.slice(1)}`
           : null;
         const { error: signOutError } = await supabase.auth.signOut();
@@ -2498,7 +2558,8 @@ function App() {
       purpose: '',
       travelDate: '',
       departureTime: '',
-      passengerCount: '1'
+      passengerCount: '1',
+      passengerNames: ['']
     });
     setBookingError('');
     setBookingMessage('');
@@ -2522,6 +2583,10 @@ function App() {
       ticket.travel_date,
       ticket.requested_departure_time || '09:00'
     );
+    const passengerCount = Number(ticket.passenger_count) || 1;
+    const passengerNames = Array.isArray(ticket.passenger_names)
+      ? ticket.passenger_names
+      : [];
     setViewingTicket(null);
     setTicketMapExpanded(false);
     setEditingTicket(ticket);
@@ -2531,7 +2596,10 @@ function App() {
       purpose: ticket.purpose || '',
       travelDate: ticket.travel_date || '',
       departureTime: ticket.requested_departure_time?.slice(0, 5) || defaultDepartureAt.slice(11, 16),
-      passengerCount: String(ticket.passenger_count || 1)
+      passengerCount: String(passengerCount),
+      passengerNames: Array.from({ length: passengerCount }, (_, index) => (
+        String(passengerNames[index] || '')
+      ))
     });
     setBookingError('');
     setBookingMessage('');
@@ -2618,13 +2686,22 @@ function App() {
         throw new Error('Choose a future departure date and time.');
       }
 
+      const passengerCount = Number(bookingDraft.passengerCount);
+      const passengerNames = Array.isArray(bookingDraft.passengerNames)
+        ? bookingDraft.passengerNames.slice(0, passengerCount).map((name) => name.trim())
+        : [];
+      if (passengerNames.length !== passengerCount || passengerNames.some((name) => !name)) {
+        throw new Error('Enter a name for each passenger.');
+      }
+
       const requestValues = {
         p_origin: bookingDraft.origin.trim(),
         p_destination: bookingDraft.destination.trim(),
         p_travel_date: bookingDraft.travelDate,
         p_departure_time: bookingDraft.departureTime,
-        p_passenger_count: Number(bookingDraft.passengerCount),
-        p_purpose: bookingDraft.purpose.trim()
+        p_passenger_count: passengerCount,
+        p_purpose: bookingDraft.purpose.trim(),
+        p_passenger_names: passengerNames
       };
       const { error } = editingTicket
         ? await supabase.rpc('user_update_pending_ticket', {
@@ -2642,7 +2719,8 @@ function App() {
         purpose: '',
         travelDate: '',
         departureTime: '',
-        passengerCount: '1'
+        passengerCount: '1',
+        passengerNames: ['']
       });
       setBookingLocationError('');
       setBookingLocationMessage('');
@@ -2669,15 +2747,16 @@ function App() {
       null,
       userData.leaveRequests
     );
-    const activeVehicleIds = getActiveVehicleIds(userData.schedules);
-    const availableVehicle = userData.vehicles.find((vehicle) => (
-      isVehicleAvailableForAssignment(vehicle, activeVehicleIds)
-    ));
+    const availableVehicles = getAvailableVehiclesForDate(
+      userData.vehicles,
+      userData.schedules,
+      departureAt.slice(0, 10)
+    );
     setWorkflowError('');
     setAssignmentTicket(ticket);
     setAssignmentDraft({
       driverId: availableDrivers[0]?.id || '',
-      vehicleId: availableVehicle?.id || '',
+      vehicleId: availableVehicles[0]?.id || '',
       departureAt
     });
   };
@@ -2743,7 +2822,193 @@ function App() {
   const handleViewTicket = (ticket) => {
     setScheduleDayDetail(null);
     setTicketMapExpanded(false);
+    setEditingTicketDetailsId(null);
+    setTicketDetailsTravelDateDraft('');
+    setTicketDetailsPassengerCountDraft('');
+    setTicketDetailsPassengerNamesDraft([]);
+    setTicketDetailsEditError('');
+    setTicketDetailsEditMessage('');
+    setEditingTicketRequesterId('');
+    setSelectedRequesterUserIdDraft('');
+    setRequesterAssignmentError('');
+    setRequesterAssignmentMessage('');
     setViewingTicket(ticket);
+  };
+
+  const handleOpenRequesterAssignment = (ticketId, requesterProfile) => {
+    setRequesterAssignmentError('');
+    setRequesterAssignmentMessage('');
+    setSelectedRequesterUserIdDraft(
+      requesterProfile?.role === 'user' ? requesterProfile.id : ''
+    );
+    setEditingTicketRequesterId(ticketId);
+  };
+
+  const handleCancelRequesterAssignment = () => {
+    if (requesterAssignmentBusy) return;
+    setEditingTicketRequesterId('');
+    setSelectedRequesterUserIdDraft('');
+    setRequesterAssignmentError('');
+  };
+
+  const handleSaveRequesterAssignment = async (event, ticketId) => {
+    event.preventDefault();
+    setRequesterAssignmentError('');
+    const requesterProfile = userData.profiles.find((profile) => (
+      profile.id === selectedRequesterUserIdDraft && profile.role === 'user'
+    ));
+    if (!requesterProfile) {
+      setRequesterAssignmentError('Choose a registered User account.');
+      return;
+    }
+
+    setRequesterAssignmentBusy(true);
+    try {
+      if (!supabase || userData.profile?.role !== 'admin') {
+        throw new Error('Only an Admin can reassign a trip requester.');
+      }
+
+      const { error } = await supabase.rpc('admin_reassign_ticket_requester', {
+        p_ticket_id: ticketId,
+        p_requester_id: requesterProfile.id
+      });
+      if (error) throw new Error(await getFunctionErrorMessage(error));
+
+      setUserData((current) => ({
+        ...current,
+        tickets: current.tickets.map((ticket) => (
+          ticket.id === ticketId
+            ? { ...ticket, user_id: requesterProfile.id }
+            : ticket
+        )),
+        schedules: current.schedules.map((schedule) => (
+          schedule.ticket_id === ticketId
+            ? { ...schedule, requester_id: requesterProfile.id }
+            : schedule
+        ))
+      }));
+      setEditingTicketRequesterId('');
+      setSelectedRequesterUserIdDraft('');
+      setRequesterAssignmentMessage('Trip requester reassigned.');
+      setRefreshKey((key) => key + 1);
+    } catch (error) {
+      setRequesterAssignmentError(error.message);
+    } finally {
+      setRequesterAssignmentBusy(false);
+    }
+  };
+
+  const handleOpenTicketDetailsEdit = (ticketId, travelDate, passengerCount, currentNames) => {
+    const nameCount = Number(passengerCount);
+    setTicketDetailsEditError('');
+    setTicketDetailsEditMessage('');
+    setTicketDetailsTravelDateDraft(travelDate);
+    setTicketDetailsPassengerCountDraft(String(nameCount));
+    setTicketDetailsPassengerNamesDraft(
+      Array.from({ length: nameCount }, (_, index) => currentNames[index] || '')
+    );
+    setEditingTicketDetailsId(ticketId);
+  };
+
+  const handleTicketDetailsPassengerCountChange = (value) => {
+    setTicketDetailsPassengerCountDraft(value);
+    const count = Number(value);
+    if (Number.isInteger(count) && count > 0 && count <= 100) {
+      setTicketDetailsPassengerNamesDraft((current) => (
+        Array.from({ length: count }, (_, index) => current[index] || '')
+      ));
+    }
+  };
+
+  const handleCancelTicketDetailsEdit = () => {
+    if (ticketDetailsEditBusy) return;
+    setEditingTicketDetailsId(null);
+    setTicketDetailsTravelDateDraft('');
+    setTicketDetailsPassengerCountDraft('');
+    setTicketDetailsPassengerNamesDraft([]);
+    setTicketDetailsEditError('');
+  };
+
+  const handleSaveScheduledTicketDetails = async (event, ticketId, currentDepartureAt) => {
+    event.preventDefault();
+    setTicketDetailsEditError('');
+    const passengerCount = Number(ticketDetailsPassengerCountDraft);
+    const names = ticketDetailsPassengerNamesDraft
+      .slice(0, passengerCount)
+      .map((name) => name.trim());
+    const todayDate = localDateToDateKey(new Date());
+    if (!ticketDetailsTravelDateDraft || ticketDetailsTravelDateDraft < todayDate) {
+      setTicketDetailsEditError('Choose a travel date that is today or later.');
+      return;
+    }
+    if (
+      !Number.isInteger(passengerCount)
+      || passengerCount < 1
+      || passengerCount > 100
+      || names.length !== passengerCount
+      || names.some((name) => !name || name.length > 100)
+    ) {
+      setTicketDetailsEditError('Enter a name of 100 characters or fewer for every passenger.');
+      return;
+    }
+
+    setTicketDetailsEditBusy(true);
+    try {
+      if (!supabase || userData.profile?.role !== 'admin') {
+        throw new Error('Only an Admin can edit scheduled trip details.');
+      }
+
+      const { error } = await supabase.rpc('admin_update_scheduled_ticket_details', {
+        p_ticket_id: ticketId,
+        p_scheduled_date: ticketDetailsTravelDateDraft,
+        p_passenger_count: passengerCount,
+        p_passenger_names: names
+      });
+      if (error) throw new Error(await getFunctionErrorMessage(error));
+
+      const previousDeparture = currentDepartureAt ? new Date(currentDepartureAt) : null;
+      const previousDepartureTime = previousDeparture && !Number.isNaN(previousDeparture.getTime())
+        ? `${String(previousDeparture.getHours()).padStart(2, '0')}:${String(previousDeparture.getMinutes()).padStart(2, '0')}:${String(previousDeparture.getSeconds()).padStart(2, '0')}`
+        : '';
+      const updatedDepartureAt = previousDepartureTime
+        ? new Date(`${ticketDetailsTravelDateDraft}T${previousDepartureTime}`).toISOString()
+        : currentDepartureAt;
+
+      setUserData((current) => ({
+        ...current,
+        tickets: current.tickets.map((ticket) => (
+          ticket.id === ticketId
+            ? {
+              ...ticket,
+              travel_date: ticketDetailsTravelDateDraft,
+              passenger_count: passengerCount,
+              passenger_names: names
+            }
+            : ticket
+        )),
+        schedules: current.schedules.map((trip) => (
+          trip.ticket_id === ticketId
+            ? {
+              ...trip,
+              scheduled_date: ticketDetailsTravelDateDraft,
+              departure_at: updatedDepartureAt,
+              passenger_count: passengerCount,
+              passenger_names: names
+            }
+            : trip
+        ))
+      }));
+      setEditingTicketDetailsId(null);
+      setTicketDetailsTravelDateDraft('');
+      setTicketDetailsPassengerCountDraft('');
+      setTicketDetailsPassengerNamesDraft([]);
+      setTicketDetailsEditMessage('Trip details updated.');
+      setRefreshKey((key) => key + 1);
+    } catch (error) {
+      setTicketDetailsEditError(error.message);
+    } finally {
+      setTicketDetailsEditBusy(false);
+    }
   };
 
   const handleShowTripTicket = (ticket) => {
@@ -2758,8 +3023,16 @@ function App() {
   };
 
   const handleCloseTicketDetails = () => {
+    if (ticketDetailsEditBusy || requesterAssignmentBusy) return;
     setViewingTicket(null);
     setTicketMapExpanded(false);
+    setEditingTicketDetailsId(null);
+    setTicketDetailsEditError('');
+    setTicketDetailsEditMessage('');
+    setEditingTicketRequesterId('');
+    setSelectedRequesterUserIdDraft('');
+    setRequesterAssignmentError('');
+    setRequesterAssignmentMessage('');
   };
 
   const handleOpenScheduleEdit = (trip) => {
@@ -2839,10 +3112,11 @@ function App() {
       if (selectedVehicle.status === 'under_maintenance') {
         throw new Error('This vehicle is under maintenance. Choose another vehicle.');
       }
-      if (!isVehicleAvailableForAssignment(
-        selectedVehicle,
-        getActiveVehicleIds(userData.schedules)
-      )) {
+      if (!getAvailableVehiclesForDate(
+        userData.vehicles,
+        userData.schedules,
+        scheduledDate
+      ).some((vehicle) => vehicle.id === selectedVehicle.id)) {
         throw new Error('The selected vehicle is no longer available. Choose another vehicle.');
       }
 
@@ -2888,6 +3162,27 @@ function App() {
       if (error) throw new Error(await getFunctionErrorMessage(error));
       setRejectionTicket(null);
       setRejectionReason('');
+      setRefreshKey((key) => key + 1);
+    } catch (error) {
+      setWorkflowError(error.message);
+    } finally {
+      setWorkflowBusy(false);
+    }
+  };
+
+  const handleGuardTripConfirmation = async (trip, eventType) => {
+    setWorkflowError('');
+    setWorkflowBusy(true);
+
+    try {
+      if (!supabase) throw new Error('Supabase is not configured.');
+      const { error } = await supabase.rpc(
+        eventType === 'departure'
+          ? 'guard_confirm_trip_departure'
+          : 'guard_confirm_trip_return',
+        { p_trip_schedule_id: trip.id }
+      );
+      if (error) throw new Error(await getFunctionErrorMessage(error));
       setRefreshKey((key) => key + 1);
     } catch (error) {
       setWorkflowError(error.message);
@@ -3268,7 +3563,7 @@ function App() {
       if (
         !account?.id
         || typeof account.username !== 'string'
-        || !['user', 'driver', 'admin'].includes(account.role)
+        || !['user', 'driver', 'admin', 'guard'].includes(account.role)
       ) {
         throw new Error(data?.error || 'The account service returned an incomplete response. Check the account list before retrying.');
       }
@@ -3356,7 +3651,7 @@ function App() {
         password: accountEditDraft.password
       });
       const account = data?.account;
-      if (!account?.id || !account.username || !['user', 'driver'].includes(account.role)) {
+      if (!account?.id || !account.username || !['user', 'driver', 'guard'].includes(account.role)) {
         throw new Error(data?.error || 'The account service returned an incomplete update response.');
       }
 
@@ -3418,7 +3713,7 @@ function App() {
 
   const handleDeleteManagedAccount = async (account) => {
     const role = String(account.role || '').toLowerCase();
-    if (role !== 'user' && role !== 'driver') return;
+    if (!['user', 'driver', 'guard'].includes(role)) return;
     if (!window.confirm(
       `Delete the ${role} account "${account.username}"? This permanently deletes linked tickets, trips, trip-status logs, and location history. This cannot be undone.`
     )) return;
@@ -3545,6 +3840,7 @@ function App() {
 
       const formData = new FormData();
       formData.set('idPhoto', registrationDraft.idPhoto);
+      formData.set('role', registrationDraft.role);
 
       const { data, error } = await supabase.functions.invoke('submit-registration', {
         body: formData
@@ -3640,8 +3936,8 @@ function App() {
       setRegistrationReviewError('Choose a listed department or enter a valid custom department in uppercase.');
       return;
     }
-    if (!['user', 'driver'].includes(role)) {
-      setRegistrationReviewError('Choose whether this approved ID will create a User or Driver account.');
+    if (!['user', 'driver', 'guard'].includes(role)) {
+      setRegistrationReviewError('Choose whether this approved ID will create a User, Driver, or Guard account.');
       return;
     }
     if (!registrationReviewRequest) return;
@@ -3848,6 +4144,11 @@ function App() {
                   id: 'admin',
                   label: 'Admin',
                   icon: <ShieldCheck aria-hidden="true" />
+                },
+                {
+                  id: 'guard',
+                  label: 'Guard',
+                  icon: <Shield aria-hidden="true" />
                 }
               ].map((role) => (
                 <m.button
@@ -4012,9 +4313,25 @@ function App() {
                 <div className="auth-login-heading">
                   <h2>Request portal access</h2>
                   <div className="auth-color-rule" aria-hidden="true"><span /><span /><span /></div>
-                  <p className="auth-description">Take a photo of your PTV ID with your camera or upload an image. An Admin will review it and add your account details if approved.</p>
+                  <p className="auth-description">Choose your account type, then take a photo of your PTV ID or upload an image. An Admin will review it and add your account details if approved.</p>
                 </div>
                 <form className="app-form auth-form" onSubmit={handleRegistrationSubmit}>
+                  <label className="auth-field">
+                    <span>Account type requested</span>
+                    <select
+                      value={registrationDraft.role}
+                      onChange={(event) => setRegistrationDraft((draft) => ({
+                        ...draft,
+                        role: event.target.value
+                      }))}
+                      disabled={registrationBusy}
+                      required
+                    >
+                      <option value="user">User</option>
+                      <option value="driver">Driver</option>
+                      <option value="guard">Guard</option>
+                    </select>
+                  </label>
                   <div className="auth-field registration-photo-field">
                     <span>PTV ID photo</span>
                     <input
@@ -4409,13 +4726,44 @@ function App() {
               Passengers
               <select
                 value={bookingDraft.passengerCount}
-                onChange={(event) => setBookingDraft({ ...bookingDraft, passengerCount: event.target.value })}
+                onChange={(event) => {
+                  const passengerCount = Number(event.target.value);
+                  setBookingDraft((currentDraft) => ({
+                    ...currentDraft,
+                    passengerCount: event.target.value,
+                    passengerNames: Array.from({ length: passengerCount }, (_, index) => (
+                      currentDraft.passengerNames[index] || ''
+                    ))
+                  }));
+                }}
               >
                 {Array.from({ length: 8 }, (_, index) => index + 1).map((count) => (
                   <option key={count} value={count}>{count}</option>
                 ))}
               </select>
             </label>
+            <div className="passenger-name-fields">
+              <p>Enter the name of each passenger.</p>
+              {Array.from({ length: Number(bookingDraft.passengerCount) }, (_, index) => (
+                <label key={index}>
+                  Passenger {index + 1} name
+                  <input
+                    type="text"
+                    value={bookingDraft.passengerNames[index] || ''}
+                    onChange={(event) => {
+                      setBookingDraft((currentDraft) => {
+                        const passengerNames = [...currentDraft.passengerNames];
+                        passengerNames[index] = event.target.value;
+                        return { ...currentDraft, passengerNames };
+                      });
+                    }}
+                    maxLength={100}
+                    autoComplete="off"
+                    required
+                  />
+                </label>
+              ))}
+            </div>
             {bookingError && <p className="form-message error-message" role="alert">{bookingError}</p>}
             <div className="modal-actions">
               <button
@@ -5205,10 +5553,36 @@ function App() {
       || ticketRecord;
     if (editingSchedule?.id === ticket.id) return renderScheduleEditModal();
 
+    const passengerNamesTicketId = ticket.ticket_id || ticket.id;
+    const passengerCount = Number(ticket.passenger_count) || 0;
+    const linkedSchedule = userData.schedules.find((trip) => trip.ticket_id === ticket.id);
+    const associatedSchedule = ticket.ticket_id ? ticket : linkedSchedule;
+    const ticketTravelDate = associatedSchedule?.scheduled_date
+      || ticket.travel_date
+      || (ticket.departure_at ? localDateToDateKey(new Date(ticket.departure_at)) : '');
+    const canAdminEditScheduledDetails = (
+      userData.profile?.role === 'admin'
+      && associatedSchedule?.status === 'scheduled'
+    );
+    const isEditingTicketDetails = (
+      canAdminEditScheduledDetails
+      && editingTicketDetailsId === passengerNamesTicketId
+    );
     const departureTime = formatTicketDepartureTime(ticket)
       || (ticket.departure_at ? formatTime(ticket.departure_at) : '—');
     const requesterProfileId = ticket.user_id || ticket.requester_id;
-    const requesterProfile = userData.profiles.find((profile) => profile.id === requesterProfileId);
+    const requesterProfile = userData.profiles.find((profile) => profile.id === requesterProfileId)
+      || (userData.profile?.id === requesterProfileId ? userData.profile : null);
+    const registeredUserProfiles = userData.profiles.filter((profile) => profile.role === 'user');
+    const selectedRequesterProfile = registeredUserProfiles.find(
+      (profile) => profile.id === selectedRequesterUserIdDraft
+    ) || null;
+    const canAdminReassignRequester = (
+      userData.profile?.role === 'admin'
+      && registeredUserProfiles.length > 0
+      && Boolean(passengerNamesTicketId)
+    );
+    const isEditingRequesterAssignment = editingTicketRequesterId === passengerNamesTicketId;
     const driverProfile = userData.profiles.find((profile) => profile.id === ticket.driver_id);
     const isRejectedUserRequest = (
       userData.profile?.role === 'user'
@@ -5217,6 +5591,20 @@ function App() {
     );
     const isActiveTrip = ['outbound', 'at_destination', 'returning'].includes(ticket.status);
     const isAdminLiveTrip = userData.profile?.role === 'admin' && ticket.driver_id && isActiveTrip;
+    const ticketPassengerNames = Array.isArray(ticket.passenger_names)
+      ? ticket.passenger_names.filter((name) => typeof name === 'string' && name.trim())
+      : [];
+    const passengerNames = ticketPassengerNames.length
+      ? ticketPassengerNames
+      : Array.isArray(associatedSchedule?.passenger_names)
+        ? associatedSchedule.passenger_names.filter((name) => typeof name === 'string' && name.trim())
+        : [];
+    const startTicketDetailsEdit = () => handleOpenTicketDetailsEdit(
+      passengerNamesTicketId,
+      ticketTravelDate,
+      passengerCount,
+      passengerNames
+    );
     const latestLocation = isAdminLiveTrip
       ? userData.locations.find((location) => location.trip_schedule_id === ticket.id)
       : null;
@@ -5249,7 +5637,13 @@ function App() {
               <span className="badge admin-badge">Trip details</span>
               <h2 id="ticket-detail-title">{title}</h2>
             </div>
-            <button type="button" onClick={handleCloseTicketDetails}>Close</button>
+            <button
+              type="button"
+              onClick={handleCloseTicketDetails}
+              disabled={ticketDetailsEditBusy || requesterAssignmentBusy}
+            >
+              Close
+            </button>
           </div>
           <div className="ticket-detail-grid">
             <div>
@@ -5258,8 +5652,94 @@ function App() {
             </div>
             <div>
               <span className="small-label">Requester</span>
-              <strong>{requesterProfile?.full_name || 'Name unavailable'}</strong>
-              <small>{requesterProfile?.department || 'Department not set'}</small>
+              {isEditingRequesterAssignment ? (
+                <form
+                  className="ticket-passenger-names-editor"
+                  onSubmit={(event) => handleSaveRequesterAssignment(event, passengerNamesTicketId)}
+                >
+                  <label>
+                    <span>Registered User account</span>
+                    <select
+                      value={selectedRequesterUserIdDraft}
+                      onChange={(event) => {
+                        setSelectedRequesterUserIdDraft(event.target.value);
+                        setRequesterAssignmentError('');
+                      }}
+                      required
+                      disabled={requesterAssignmentBusy}
+                    >
+                      <option value="">Select a registered User</option>
+                      {registeredUserProfiles.map((profile) => (
+                        <option key={profile.id} value={profile.id}>
+                          {[profile.full_name || 'Unnamed User', profile.email || profile.employee_id]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    <span>Name</span>
+                    <input
+                      type="text"
+                      value={selectedRequesterProfile?.full_name || ''}
+                      placeholder="Select a User account"
+                      readOnly
+                    />
+                  </label>
+                  <label>
+                    <span>Department</span>
+                    <input
+                      type="text"
+                      value={selectedRequesterProfile?.department || ''}
+                      placeholder="Select a User account"
+                      readOnly
+                    />
+                  </label>
+                  <small>This reassigns the trip only; the User’s account profile is unchanged.</small>
+                  {requesterAssignmentError && (
+                    <p className="form-message error-message" role="alert">
+                      {requesterAssignmentError}
+                    </p>
+                  )}
+                  <div className="ticket-passenger-names-editor-actions">
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      onClick={handleCancelRequesterAssignment}
+                      disabled={requesterAssignmentBusy}
+                    >
+                      Cancel
+                    </button>
+                    <button type="submit" className="primary-btn" disabled={requesterAssignmentBusy}>
+                      {requesterAssignmentBusy ? 'Saving…' : 'Save changes'}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <div className="ticket-details-value">
+                    <strong>{requesterProfile?.full_name || 'Name unavailable'}</strong>
+                    {canAdminReassignRequester && (
+                      <button
+                        type="button"
+                        className="ticket-detail-edit-action"
+                        onClick={() => handleOpenRequesterAssignment(passengerNamesTicketId, requesterProfile)}
+                        disabled={requesterAssignmentBusy}
+                        aria-label="Choose requester account"
+                      >
+                        Change
+                      </button>
+                    )}
+                  </div>
+                  <small>{requesterProfile?.department || 'Department not set'}</small>
+                  {requesterAssignmentMessage && (
+                    <small className="form-message success-message" role="status">
+                      {requesterAssignmentMessage}
+                    </small>
+                  )}
+                </>
+              )}
             </div>
             <div>
               <span className="small-label">Pickup location</span>
@@ -5271,7 +5751,32 @@ function App() {
             </div>
             <div>
               <span className="small-label">Travel date</span>
-              <strong>{formatDate(ticket.travel_date || ticket.scheduled_date || ticket.departure_at)}</strong>
+              {isEditingTicketDetails ? (
+                <input
+                  className="ticket-details-edit-input"
+                  type="date"
+                  min={localDateToDateKey(new Date())}
+                  value={ticketDetailsTravelDateDraft}
+                  onChange={(event) => setTicketDetailsTravelDateDraft(event.target.value)}
+                  disabled={ticketDetailsEditBusy}
+                  required
+                />
+              ) : (
+                <div className="ticket-details-value">
+                  <strong>{formatDate(ticketTravelDate || ticket.departure_at)}</strong>
+                  {canAdminEditScheduledDetails && (
+                    <button
+                      type="button"
+                      className="ticket-detail-edit-action"
+                      onClick={startTicketDetailsEdit}
+                      disabled={ticketDetailsEditBusy}
+                      aria-label="Edit travel date"
+                    >
+                      Edit
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
             <div>
               <span className="small-label">Departure time</span>
@@ -5279,7 +5784,105 @@ function App() {
             </div>
             <div>
               <span className="small-label">Passengers</span>
-              <strong>{ticket.passenger_count ?? '—'}</strong>
+              {isEditingTicketDetails ? (
+                <input
+                  className="ticket-details-edit-input"
+                  type="number"
+                  min="1"
+                  max="100"
+                  step="1"
+                  value={ticketDetailsPassengerCountDraft}
+                  onChange={(event) => handleTicketDetailsPassengerCountChange(event.target.value)}
+                  disabled={ticketDetailsEditBusy}
+                  required
+                />
+              ) : (
+                <div className="ticket-details-value">
+                  <strong>{ticket.passenger_count ?? '—'}</strong>
+                  {canAdminEditScheduledDetails && (
+                    <button
+                      type="button"
+                      className="ticket-detail-edit-action"
+                      onClick={startTicketDetailsEdit}
+                      disabled={ticketDetailsEditBusy}
+                      aria-label="Edit passenger count"
+                    >
+                      Edit
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+            <div>
+              <span className="small-label">Passenger names</span>
+              {isEditingTicketDetails ? (
+                <form
+                  className="ticket-passenger-names-editor"
+                  onSubmit={(event) => handleSaveScheduledTicketDetails(
+                    event,
+                    passengerNamesTicketId,
+                    associatedSchedule?.departure_at
+                  )}
+                >
+                  {Array.from({ length: Number(ticketDetailsPassengerCountDraft) || 0 }, (_, index) => (
+                    <label key={index}>
+                      <span>Passenger {index + 1}</span>
+                      <input
+                        type="text"
+                        value={ticketDetailsPassengerNamesDraft[index] || ''}
+                        onChange={(event) => {
+                          const { value } = event.target;
+                          setTicketDetailsPassengerNamesDraft((current) => current.map((name, nameIndex) => (
+                            nameIndex === index ? value : name
+                          )));
+                        }}
+                        maxLength={100}
+                        autoComplete="off"
+                        required
+                        disabled={ticketDetailsEditBusy}
+                      />
+                    </label>
+                  ))}
+                  {ticketDetailsEditError && (
+                    <p className="form-message error-message" role="alert">{ticketDetailsEditError}</p>
+                  )}
+                  <div className="ticket-passenger-names-editor-actions">
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      onClick={handleCancelTicketDetailsEdit}
+                      disabled={ticketDetailsEditBusy}
+                    >
+                      Cancel
+                    </button>
+                    <button type="submit" className="primary-btn" disabled={ticketDetailsEditBusy}>
+                      {ticketDetailsEditBusy ? 'Saving…' : 'Save changes'}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <div className="ticket-details-value">
+                    <strong>{passengerNames.length ? passengerNames.join(', ') : 'Not recorded'}</strong>
+                    {canAdminEditScheduledDetails && (
+                      <button
+                        type="button"
+                        className="ticket-detail-edit-action"
+                        onClick={startTicketDetailsEdit}
+                        disabled={ticketDetailsEditBusy}
+                        aria-label="Edit trip details and passenger names"
+                      >
+                        Edit
+                      </button>
+                    )}
+                  </div>
+                  {ticketDetailsEditMessage && (
+                    <small className="form-message success-message" role="status">
+                      {ticketDetailsEditMessage}
+                    </small>
+                  )}
+                </>
+              )}
             </div>
             <div>
               <span className="small-label">Purpose</span>
@@ -5372,7 +5975,12 @@ function App() {
                 Show trip ticket
               </button>
             )}
-            <button type="button" className="secondary-btn" onClick={handleCloseTicketDetails}>
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={handleCloseTicketDetails}
+              disabled={ticketDetailsEditBusy || requesterAssignmentBusy}
+            >
               Close
             </button>
           </div>
@@ -5389,6 +5997,35 @@ function App() {
     const approverProfile = userData.profiles.find((profile) => profile.id === trip.approved_by)
       || (userData.profile?.id === trip.approved_by ? userData.profile : null);
     const ticketRecord = userData.tickets.find((ticket) => ticket.id === trip.ticket_id);
+    const tripIsCompleted = trip.status === 'completed' || ticketRecord?.status === 'completed';
+    const tripLogTimeOut = tripIsCompleted
+      ? formatTripLogTimestamp(trip.guard_departed_at)
+      : '';
+    const tripLogArrival = tripIsCompleted
+      ? trip.destination || ''
+      : '';
+    const tripLogReturn = tripIsCompleted
+      ? formatTripLogTimestamp(trip.returned_at)
+      : '';
+    const tripLogFields = [
+      { label: 'KILOMETER READING', value: '' },
+      { label: 'ARRIVAL', value: tripLogArrival },
+      { label: 'TIME OUT', value: tripLogTimeOut },
+      { label: 'IN', value: tripLogReturn },
+      { label: 'SIGNATURE', value: '' },
+      { label: 'SIGNATURE', value: '' },
+      { label: 'KILOMETER READING', value: '' },
+      { label: 'ARRIVAL', value: tripLogArrival },
+      { label: 'TIME OUT', value: tripLogTimeOut },
+      { label: 'IN', value: tripLogReturn },
+      { label: 'SIGNATURE', value: '' },
+      { label: 'SIGNATURE', value: '' }
+    ];
+    const passengerNames = Array.isArray(trip.passenger_names) && trip.passenger_names.length
+      ? trip.passenger_names.filter((name) => typeof name === 'string' && name.trim())
+      : Array.isArray(ticketRecord?.passenger_names)
+        ? ticketRecord.passenger_names.filter((name) => typeof name === 'string' && name.trim())
+        : [];
     const ticketReference = ticketRecord?.ticket_code || trip.ticket_id || trip.id;
     const driverViewOnly = userData.profile?.role === 'driver';
 
@@ -5468,9 +6105,12 @@ function App() {
                 <span>PASSENGER(S):</span>
                 <strong>{trip.passenger_count ? `${trip.passenger_count} passenger(s)` : ''}</strong>
               </div>
-              <div className="trip-ticket-passenger-lines" aria-hidden="true">
-                <span />
-                <span />
+              <div className="trip-ticket-passenger-lines">
+                {Array.from({ length: Math.max(2, passengerNames.length) }, (_, index) => (
+                  <span key={index}>
+                    {passengerNames[index] ? `${index + 1}. ${passengerNames[index]}` : ''}
+                  </span>
+                ))}
               </div>
             </div>
 
@@ -5500,25 +6140,21 @@ function App() {
             </p>
 
             <div className="trip-ticket-log-grid">
-              <div className="trip-ticket-log-field">KILOMETER READING</div>
-              <div className="trip-ticket-log-field">ARRIVAL</div>
-              <div className="trip-ticket-log-field">TIME OUT</div>
-              <div className="trip-ticket-log-field">IN</div>
-              <div className="trip-ticket-log-field">SIGNATURE</div>
-              <div className="trip-ticket-log-field">SIGNATURE</div>
-              <div className="trip-ticket-log-field">KILOMETER READING</div>
-              <div className="trip-ticket-log-field">ARRIVAL</div>
-              <div className="trip-ticket-log-field">TIME OUT</div>
-              <div className="trip-ticket-log-field">IN</div>
-              <div className="trip-ticket-log-field">SIGNATURE</div>
-              <div className="trip-ticket-log-field">SIGNATURE</div>
+              {tripLogFields.map((field, index) => (
+                <div className="trip-ticket-log-field" key={`${field.label}-${index}`}>
+                  <span>{field.label}</span>
+                  {field.value && <strong>{field.value}</strong>}
+                </div>
+              ))}
             </div>
           </article>
 
           <p id="trip-ticket-print-note" className="ticket-print-note">
             {driverViewOnly
               ? 'View the trip ticket details below.'
-              : 'Print or save this form. Blank fields can be completed by hand.'}
+              : tripIsCompleted
+                ? 'Trip log times are filled from recorded departure, arrival, and return events. Signatures and kilometer readings are left blank.'
+                : 'Trip log times will fill after the trip is completed. Signatures and kilometer readings remain blank.'}
           </p>
           {!driverViewOnly && (
             <div className="modal-actions ticket-print-actions">
@@ -5535,12 +6171,364 @@ function App() {
     );
   };
 
+  const renderGuardView = () => {
+    const guardTrips = [...userData.schedules]
+      .filter((trip) => trip.status !== 'cancelled')
+      .sort((left, right) => (
+        new Date(left.departure_at || left.scheduled_date || 0)
+        - new Date(right.departure_at || right.scheduled_date || 0)
+      ));
+    const activeGuardTrips = guardTrips.filter((trip) => trip.status !== 'completed');
+    const completedGuardTrips = guardTrips
+      .filter((trip) => trip.status === 'completed')
+      .sort((left, right) => (
+        new Date(right.returned_at || right.departure_at || 0)
+        - new Date(left.returned_at || left.departure_at || 0)
+      ));
+    const awaitingDepartureCount = activeGuardTrips.filter(
+      (trip) => trip.status === 'scheduled' && !trip.guard_departed_at
+    ).length;
+    const activeTripCount = activeGuardTrips.filter(
+      (trip) => ['outbound', 'at_destination', 'returning'].includes(trip.status)
+    ).length;
+    const completedTripCount = completedGuardTrips.length;
+    const guardTripFilters = [
+      { id: 'all', label: 'All trips', count: activeGuardTrips.length },
+      {
+        id: 'scheduled',
+        label: 'Scheduled',
+        count: activeGuardTrips.filter((trip) => trip.status === 'scheduled').length
+      },
+      {
+        id: 'en_route',
+        label: 'En route to destination',
+        count: activeGuardTrips.filter((trip) => trip.status === 'outbound').length
+      },
+      {
+        id: 'returning',
+        label: 'Returning to checkpoint',
+        count: activeGuardTrips.filter((trip) => trip.status === 'returning').length
+      }
+    ];
+    const filteredGuardTrips = guardTripFilter === 'all'
+      ? activeGuardTrips
+      : activeGuardTrips.filter((trip) => (
+        guardTripFilter === 'scheduled'
+          ? trip.status === 'scheduled'
+          : guardTripFilter === 'en_route'
+            ? trip.status === 'outbound'
+            : trip.status === 'returning'
+      ));
+    const normalizedGuardTripSearch = guardTripSearch.trim().toLowerCase();
+    const searchedGuardTrips = normalizedGuardTripSearch
+      ? filteredGuardTrips.filter((trip) => {
+        const ticket = userData.tickets.find((item) => item.id === trip.ticket_id);
+        const driverProfile = userData.profiles.find(
+          (profile) => String(profile.id) === String(trip.driver_id)
+        );
+        const searchableValues = [
+          getField(ticket, ['ticket_code', 'ticket_number']),
+          trip.ticket_id,
+          trip.id,
+          trip.driver_name,
+          trip.driver_full_name,
+          trip.driver_username,
+          ticket?.driver_name,
+          ticket?.driver_full_name,
+          ticket?.driver_username,
+          driverProfile?.full_name,
+          driverProfile?.username,
+          trip.vehicle_plate_number,
+          ticket?.vehicle_plate_number
+        ];
+        return searchableValues.some((value) => (
+          String(value || '').toLowerCase().includes(normalizedGuardTripSearch)
+        ));
+      })
+      : filteredGuardTrips;
+    const renderGuardTripCard = (trip, isHistory = false) => {
+      const ticket = userData.tickets.find((item) => item.id === trip.ticket_id);
+      const ticketCode = getField(ticket, ['ticket_code', 'ticket_number'])
+        || String(trip.ticket_id || trip.id).slice(0, 12);
+      const isActive = ['outbound', 'at_destination', 'returning'].includes(trip.status);
+
+      return (
+        <article className="guard-trip-card" key={trip.id}>
+          <header>
+            <div>
+              <span className="guard-ticket-label">Trip ticket</span>
+              <h3>{String(ticketCode)}</h3>
+            </div>
+            <span className={`guard-status status-${trip.status}`}>
+              {getTripStatusLabel(trip.status)}
+            </span>
+          </header>
+
+          <p className="guard-trip-route">{getRoute(trip)}</p>
+
+          <button
+            type="button"
+            className="guard-view-ticket-button"
+            onClick={() => handleShowTripTicket(trip)}
+          >
+            <FileText size={16} aria-hidden="true" />
+            View approved trip ticket
+          </button>
+
+          <dl>
+            <div><dt>Driver</dt><dd>{trip.driver_name || '—'}</dd></div>
+            <div><dt>Vehicle</dt><dd>{trip.vehicle_plate_number || trip.vehicle_model || '—'}</dd></div>
+            <div><dt>Passengers</dt><dd>{trip.passenger_count ?? '—'}</dd></div>
+            <div><dt>Scheduled</dt><dd>{formatDate(trip.departure_at || trip.scheduled_date)} · {formatTime(trip.departure_at)}</dd></div>
+            <div><dt>Date out</dt><dd>{formatDate(trip.guard_departed_at)}</dd></div>
+            <div><dt>Time out</dt><dd>{formatTime(trip.guard_departed_at)}</dd></div>
+            <div><dt>Date returned</dt><dd>{formatDate(trip.returned_at)}</dd></div>
+            <div><dt>Time returned</dt><dd>{formatTime(trip.returned_at)}</dd></div>
+          </dl>
+
+          {!isHistory && trip.status === 'scheduled' ? (
+            <button
+              type="button"
+              className="guard-confirm-button"
+              disabled={workflowBusy}
+              onClick={() => handleGuardTripConfirmation(trip, 'departure')}
+            >
+              <Check size={17} aria-hidden="true" />
+              {workflowBusy ? 'Starting…' : 'Start trip & log time out'}
+            </button>
+          ) : !isHistory && trip.status === 'returning' ? (
+            <button
+              type="button"
+              className="guard-confirm-button is-return"
+              disabled={workflowBusy}
+              onClick={() => handleGuardTripConfirmation(trip, 'return')}
+            >
+              <Check size={17} aria-hidden="true" />
+              {workflowBusy ? 'Saving…' : 'Approve time in & log return'}
+            </button>
+          ) : !isHistory && isActive ? (
+            <p className="guard-trip-note">
+              Waiting for the Driver to start the return trip before Guard can approve time in.
+            </p>
+          ) : isHistory ? (
+            <p className="guard-trip-note">Return confirmed and recorded.</p>
+          ) : null}
+        </article>
+      );
+    };
+
+    return (
+      <div className="guard-workspace">
+        <header className="guard-header">
+          <a className="guard-brand" href="#guard-overview" aria-label="PTV Guard Dashboard">
+            <img src={ptvLogo} alt="PTV Philippines Television" />
+            <span>Guard Dashboard</span>
+          </a>
+          <div className="guard-header-actions">
+            <LiveClock compact />
+            <button type="button" onClick={handleSignOut}>Sign out</button>
+          </div>
+        </header>
+
+        <main className="guard-dashboard" id="guard-overview">
+          <header className="guard-page-heading">
+            <div>
+              <span>VEHICLE CHECKPOINT</span>
+              <h1>Approved Trip Tickets</h1>
+              <p>Confirm each vehicle’s departure and return. The date and time are recorded automatically.</p>
+            </div>
+            <ShieldCheck size={32} aria-hidden="true" />
+          </header>
+
+          <section className="guard-summary" aria-label="Trip overview">
+            <article><span>Awaiting departure</span><strong>{awaitingDepartureCount}</strong></article>
+            <article><span>Currently on trip</span><strong>{activeTripCount}</strong></article>
+            <article><span>Returned</span><strong>{completedTripCount}</strong></article>
+          </section>
+
+          {userData.error && <p className="guard-message is-error" role="alert">{userData.error}</p>}
+          {workflowError && <p className="guard-message is-error" role="alert">{workflowError}</p>}
+
+          <section className="guard-trip-list" aria-labelledby="guard-trip-list-title">
+            <header>
+              <div>
+                <h2 id="guard-trip-list-title">Trips to monitor</h2>
+                <p>Check the ticket and driver before confirming a departure or return.</p>
+              </div>
+              <span>{searchedGuardTrips.length} trip{searchedGuardTrips.length === 1 ? '' : 's'}</span>
+            </header>
+
+            <form
+              className="guard-trip-search"
+              role="search"
+              onSubmit={(event) => {
+                event.preventDefault();
+                setGuardTripSearch(guardTripSearchInput.trim());
+              }}
+            >
+              <input
+                id="guard-trip-search"
+                type="search"
+                aria-label="Search trips by plate number, driver name or username, or ticket ID"
+                value={guardTripSearchInput}
+                onChange={(event) => setGuardTripSearchInput(event.target.value)}
+                placeholder="Plate number, driver name/username, or TKT-ID"
+              />
+              <button type="submit">Search</button>
+              {guardTripSearch && (
+                <button
+                  type="button"
+                  className="guard-trip-search-clear"
+                  onClick={() => {
+                    setGuardTripSearchInput('');
+                    setGuardTripSearch('');
+                  }}
+                >
+                  Clear
+                </button>
+              )}
+            </form>
+
+            <div className="guard-trip-filters" role="group" aria-label="Filter trips by status">
+              {guardTripFilters.map((filter) => (
+                <button
+                  type="button"
+                  className={guardTripFilter === filter.id ? 'is-active' : ''}
+                  aria-pressed={guardTripFilter === filter.id}
+                  key={filter.id}
+                  onClick={() => setGuardTripFilter(filter.id)}
+                >
+                  {filter.label} <span>{filter.count}</span>
+                </button>
+              ))}
+            </div>
+
+            {userData.loading ? (
+              <p className="guard-empty-state">Loading approved trips…</p>
+            ) : searchedGuardTrips.length ? (
+              <div className="guard-trip-cards">
+                {searchedGuardTrips.map((trip) => renderGuardTripCard(trip))}
+              </div>
+            ) : (
+              <p className="guard-empty-state">
+                {normalizedGuardTripSearch
+                  ? `No trips match "${guardTripSearch}".`
+                  : guardTripFilter === 'scheduled'
+                  ? 'No scheduled trips need checkpoint monitoring.'
+                  : guardTripFilter === 'en_route'
+                    ? 'No trips are currently en route to a destination.'
+                    : guardTripFilter === 'returning'
+                      ? 'No drivers are currently returning to the checkpoint.'
+                      : 'No trips currently need checkpoint monitoring.'}
+              </p>
+            )}
+          </section>
+
+          <details className="guard-history">
+            <summary>
+              <span>Trip history</span>
+              <strong>{completedTripCount} returned</strong>
+            </summary>
+            {completedGuardTrips.length ? (
+              <div className="guard-trip-cards">
+                {completedGuardTrips.map((trip) => renderGuardTripCard(trip, true))}
+              </div>
+            ) : (
+              <p className="guard-empty-state">Returned trips will appear here after Guard confirmation.</p>
+            )}
+          </details>
+
+          {renderTripTicketModal(tripTicket)}
+        </main>
+      </div>
+    );
+  };
+
   const renderDriverView = () => {
     const assignedTrips = userData.schedules.filter((trip) => trip.driver_id === userData.profile?.id);
     const sortedAssignedTrips = [...assignedTrips].sort((left, right) => (
       new Date(right.departure_at || right.scheduled_date || right.created_at || 0)
       - new Date(left.departure_at || left.scheduled_date || left.created_at || 0)
     ));
+    const completedAssignedTrips = sortedAssignedTrips.filter((trip) => trip.status === 'completed');
+    const getAccomplishmentDateKey = (trip) => {
+      const value = trip.returned_at || trip.updated_at;
+      if (!value) return '';
+      if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? '' : localDateToDateKey(date);
+    };
+    const accomplishmentYears = [...new Set([
+      String(new Date().getFullYear()),
+      ...completedAssignedTrips
+        .map(getAccomplishmentDateKey)
+        .filter(Boolean)
+        .map((dateKey) => dateKey.slice(0, 4))
+    ])].sort((left, right) => Number(right) - Number(left));
+    const filteredCompletedAssignedTrips = completedAssignedTrips.filter((trip) => {
+      const dateKey = getAccomplishmentDateKey(trip);
+      const year = dateKey.slice(0, 4);
+      const month = dateKey.slice(5, 7);
+      return (!driverAccomplishmentYear || year === driverAccomplishmentYear)
+        && (!driverAccomplishmentMonth || month === driverAccomplishmentMonth);
+    });
+    const accomplishmentHeaders = ['Completed', 'Ticket', 'Route', 'Vehicle', 'Passengers', 'Time out', 'Returned'];
+    const accomplishmentRows = filteredCompletedAssignedTrips.map((trip) => {
+      const ticket = userData.tickets.find((item) => item.id === trip.ticket_id);
+      const ticketReference = getField(ticket, ['ticket_code', 'ticket_number'])
+        || getField(trip, ['ticket_code', 'ticket_number'])
+        || String(trip.ticket_id || trip.id).slice(0, 12);
+      return [
+        formatDate(trip.returned_at || trip.updated_at),
+        String(ticketReference),
+        getRoute(trip),
+        trip.vehicle_plate_number || trip.vehicle_model || '—',
+        trip.passenger_count ?? '—',
+        formatTime(trip.guard_departed_at),
+        formatTime(trip.returned_at)
+      ];
+    });
+    const downloadAccomplishmentFile = (content, type, filename) => {
+      const blob = new Blob([content], { type });
+      const downloadUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = downloadUrl;
+      link.download = filename;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+    };
+    const handleDownloadAccomplishmentsCsv = () => {
+      const csv = [
+        accomplishmentHeaders,
+        ...accomplishmentRows
+      ].map((row) => row.map(escapeCsvCell).join(',')).join('\r\n');
+      downloadAccomplishmentFile(
+        `\uFEFF${csv}`,
+        'text/csv;charset=utf-8',
+        'driver-accomplishment-history.csv'
+      );
+    };
+    const handleDownloadAccomplishmentsDoc = () => {
+      const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+      })[character]);
+      const tableHeaders = accomplishmentHeaders.map((header) => `<th>${escapeHtml(header)}</th>`).join('');
+      const tableRows = accomplishmentRows.map((row) => (
+        `<tr>${row.map((cell) => `<td>${escapeHtml(cell)}</td>`).join('')}</tr>`
+      )).join('');
+      const documentContent = `<!doctype html><html><head><meta charset="utf-8"><title>Driver Accomplishment History</title><style>body{font-family:Arial,sans-serif;color:#19335f}h1{font-size:20px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #9aa8bb;padding:6px;text-align:left}th{background:#e8eef7}</style></head><body><h1>Driver Accomplishment History</h1><table><thead><tr>${tableHeaders}</tr></thead><tbody>${tableRows}</tbody></table></body></html>`;
+      downloadAccomplishmentFile(
+        `\uFEFF${documentContent}`,
+        'application/msword;charset=utf-8',
+        'driver-accomplishment-history.doc'
+      );
+    };
     const activeTripCount = assignedTrips.filter(
       (trip) => ['outbound', 'at_destination', 'returning'].includes(trip.status)
     ).length;
@@ -5561,12 +6549,23 @@ function App() {
       || nextScheduledTrip
       || null;
     const assignmentStatus = assignmentTrip?.status;
-    const assignmentAction = assignmentStatus ? {
-      scheduled: { label: 'Start Trip', status: 'outbound' },
-      outbound: { label: 'Trip In Progress', status: null },
-      at_destination: { label: 'Start Return Trip', status: 'returning' },
-      returning: { label: 'Confirm Return', status: 'completed' }
-    }[assignmentStatus] : null;
+    const assignmentStatusView = {
+      scheduled: {
+        label: 'Waiting for Guard to start trip',
+        detail: 'Only a Guard can start the trip and log departure'
+      },
+      outbound: {
+        label: 'Trip In Progress',
+        detail: 'Mark Arrived when you reach the destination'
+      },
+      returning: {
+        label: 'Waiting for Guard return confirmation',
+        detail: 'A Guard must confirm and log the vehicle return'
+      }
+    }[assignmentStatus] || {
+      label: 'Waiting for assignment',
+      detail: 'Your next trip will appear here'
+    };
     const navigationDestination = assignmentStatus === 'returning'
       ? assignmentTrip?.origin
       : assignmentTrip?.destination;
@@ -5848,6 +6847,7 @@ function App() {
                 {[
                   { id: 'overview', label: 'Dashboard', icon: Monitor },
                   { id: 'tickets', label: 'My Trips', icon: CarFront },
+                  { id: 'accomplishments', label: 'Accomplishment History', icon: History },
                   { id: 'requests', label: 'My Requests', icon: ClipboardList },
                   { id: 'personal-leave', label: 'Personal Leave', icon: Camera }
                 ].map(({ id, label, icon: Icon }) => (
@@ -6080,6 +7080,148 @@ function App() {
             </section>
           )}
 
+          {activeDriverNav === 'accomplishments' && (
+            <section
+              className="driver-page-section driver-accomplishments-page"
+              aria-labelledby="driver-accomplishments-page-title"
+            >
+              <header className="driver-page-heading">
+                <div>
+                  <span>Driver workspace</span>
+                  <h1 id="driver-accomplishments-page-title">Accomplishment History</h1>
+                  <p>Your completed trips and return records.</p>
+                </div>
+              </header>
+              <section className="driver-reference-card driver-table-card driver-accomplishments-card">
+                <header className="driver-card-heading driver-accomplishments-card-heading">
+                  <div><History size={18} aria-hidden="true" /><h2>Completed Trips</h2></div>
+                  <div className="driver-accomplishments-controls">
+                    <div className="driver-accomplishments-filters">
+                      <label>
+                        <span>Year</span>
+                        <select
+                          value={driverAccomplishmentYear}
+                          onChange={(event) => setDriverAccomplishmentYear(event.target.value)}
+                        >
+                          <option value="">All years</option>
+                          {accomplishmentYears.map((year) => <option key={year} value={year}>{year}</option>)}
+                        </select>
+                      </label>
+                      <label>
+                        <span>Monthly</span>
+                        <select
+                          value={driverAccomplishmentMonth}
+                          onChange={(event) => setDriverAccomplishmentMonth(event.target.value)}
+                        >
+                          <option value="">All months</option>
+                          {Array.from({ length: 12 }, (_, index) => {
+                            const month = String(index + 1).padStart(2, '0');
+                            const label = new Intl.DateTimeFormat('en', { month: 'long' })
+                              .format(new Date(2020, index, 1));
+                            return <option key={month} value={month}>{label}</option>;
+                          })}
+                        </select>
+                      </label>
+                      <button
+                        type="button"
+                        className="driver-text-action"
+                        onClick={() => {
+                          setDriverAccomplishmentYear('');
+                          setDriverAccomplishmentMonth('');
+                        }}
+                        disabled={!driverAccomplishmentYear && !driverAccomplishmentMonth}
+                      >
+                        Clear
+                      </button>
+                    </div>
+                    <div className="driver-accomplishments-heading-actions">
+                      <span>{filteredCompletedAssignedTrips.length} of {completedAssignedTrips.length} trips</span>
+                      <button
+                        type="button"
+                        className="driver-text-action"
+                        onClick={handleDownloadAccomplishmentsCsv}
+                        disabled={userData.loading || !filteredCompletedAssignedTrips.length}
+                        aria-label="Download accomplishments as CSV"
+                      >
+                        <Download size={14} aria-hidden="true" />
+                        CSV
+                      </button>
+                      <button
+                        type="button"
+                        className="driver-text-action"
+                        onClick={handleDownloadAccomplishmentsDoc}
+                        disabled={userData.loading || !filteredCompletedAssignedTrips.length}
+                        aria-label="Download accomplishments as Word document"
+                      >
+                        <FileText size={14} aria-hidden="true" />
+                        Word
+                      </button>
+                    </div>
+                  </div>
+                </header>
+                <div className="driver-table-scroll">
+                  <table className="driver-reference-table">
+                    <thead>
+                      <tr>
+                        <th>Completed</th>
+                        <th>Ticket</th>
+                        <th>Route</th>
+                        <th>Vehicle</th>
+                        <th>Passengers</th>
+                        <th>Time out</th>
+                        <th>Returned</th>
+                        <th>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {userData.loading ? (
+                        <tr><td colSpan="8">Loading accomplishment history…</td></tr>
+                      ) : filteredCompletedAssignedTrips.length ? filteredCompletedAssignedTrips.map((trip, index) => {
+                        const [
+                          completed,
+                          ticketReference,
+                          route,
+                          vehicle,
+                          passengers,
+                          timeOut,
+                          returned
+                        ] = accomplishmentRows[index];
+                        return (
+                          <tr key={trip.id}>
+                            <td>{completed}</td>
+                            <td>{ticketReference}</td>
+                            <td>{route}</td>
+                            <td>{vehicle}</td>
+                            <td>{passengers}</td>
+                            <td>{timeOut}</td>
+                            <td>{returned}</td>
+                            <td>
+                              <button
+                                type="button"
+                                className="driver-table-link"
+                                onClick={() => handleViewTicket(trip)}
+                              >
+                                View ticket
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      }) : (
+                        <tr>
+                          <td colSpan="8">
+                            {completedAssignedTrips.length
+                              ? 'No completed trips match these date filters.'
+                              : 'Completed trips will appear here.'}
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </section>
+          )}
+
           {activeDriverNav === 'requests' && (
             <section className="driver-page-section driver-requests-page" aria-labelledby="driver-requests-page-title">
               <header className="driver-page-heading">
@@ -6283,18 +7425,25 @@ function App() {
               </div>
 
               <div className="driver-assignment-actions">
-                <button
-                  type="button"
-                  className="driver-action-button is-primary"
-                  disabled={!assignmentAction?.status || workflowBusy || (assignmentStatus === 'outbound' && arrivalPending)}
-                  onClick={() => assignmentAction?.status && handleDriverTripStatus(assignmentTrip, assignmentAction.status)}
-                >
-                  <CarFront size={19} aria-hidden="true" />
-                  <span>
-                    <strong>{workflowBusy ? 'Updating…' : assignmentAction?.label || 'Waiting for assignment'}</strong>
-                    <small>{assignmentStatus === 'scheduled' ? 'Begin travel and activate tracking' : assignmentStatus === 'returning' ? 'Confirm the return and finish this trip' : 'Trip status will update here'}</small>
-                  </span>
-                </button>
+                {assignmentStatus === 'at_destination' ? (
+                  <button
+                    type="button"
+                    className="driver-action-button is-primary"
+                    disabled={workflowBusy}
+                    onClick={() => handleDriverTripStatus(assignmentTrip, 'returning')}
+                  >
+                    <CarFront size={19} aria-hidden="true" />
+                    <span><strong>{workflowBusy ? 'Updating…' : 'Start Return Trip'}</strong><small>Begin return to the checkpoint</small></span>
+                  </button>
+                ) : (
+                  <div className="driver-action-button is-primary is-status" role="status">
+                    <CarFront size={19} aria-hidden="true" />
+                    <span>
+                      <strong>{assignmentStatusView.label}</strong>
+                      <small>{assignmentStatusView.detail}</small>
+                    </span>
+                  </div>
+                )}
                 {navigationDestination ? (
                   <a
                     className="driver-action-button is-navigation"
@@ -6311,15 +7460,17 @@ function App() {
                     <span><strong>Open Navigation</strong><small>Available during an active trip</small></span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="driver-action-button is-arrival"
-                  disabled={assignmentStatus !== 'outbound' || workflowBusy || arrivalPending}
-                  onClick={() => assignmentTrip && handleDriverTripStatus(assignmentTrip, 'at_destination')}
-                >
-                  <Check size={19} aria-hidden="true" />
-                  <span><strong>{arrivalPending ? 'Confirming…' : 'Mark Arrived'}</strong><small>Confirm arrival at destination</small></span>
-                </button>
+                {assignmentStatus === 'outbound' && (
+                  <button
+                    type="button"
+                    className="driver-action-button is-arrival"
+                    disabled={workflowBusy || arrivalPending}
+                    onClick={() => handleDriverTripStatus(assignmentTrip, 'at_destination')}
+                  >
+                    <Check size={19} aria-hidden="true" />
+                    <span><strong>{arrivalPending ? 'Confirming…' : 'Mark Arrived'}</strong><small>Confirm arrival at destination</small></span>
+                  </button>
+                )}
                 {assignmentTrip?.vehicle_id
                   && userData.vehicles.find((vehicle) => vehicle.id === assignmentTrip.vehicle_id)?.status === 'under_maintenance'
                   ? (
@@ -6701,7 +7852,14 @@ function App() {
     const availableVehicles = userData.vehicles.filter(
       (vehicle) => isVehicleAvailableForAssignment(vehicle, activeVehicleIds)
     );
-    const availableVehicleIds = new Set(availableVehicles.map((vehicle) => vehicle.id));
+    const availableAssignmentVehicles = getAvailableVehiclesForDate(
+      userData.vehicles,
+      userData.schedules,
+      assignmentDraft.departureAt.slice(0, 10)
+    );
+    const availableAssignmentVehicleIds = new Set(
+      availableAssignmentVehicles.map((vehicle) => vehicle.id)
+    );
     const assignedVehicleTrips = userData.schedules
       .filter((trip) => (
         assignedVehicleScheduleStatuses.has(trip.status)
@@ -6734,7 +7892,8 @@ function App() {
     const accountGroups = [
       { role: 'user', label: 'User accounts' },
       { role: 'driver', label: 'Driver accounts' },
-      { role: 'admin', label: 'Admin accounts' }
+      { role: 'admin', label: 'Admin accounts' },
+      { role: 'guard', label: 'Guard accounts' }
     ]
       .filter((group) => accountRoleFilter === 'all' || accountRoleFilter === group.role)
       .map((group) => ({
@@ -6834,6 +7993,53 @@ function App() {
       approvedTicketHistoryFrom ? `from-${approvedTicketHistoryFrom}` : '',
       approvedTicketHistoryTo ? `to-${approvedTicketHistoryTo}` : ''
     ].filter(Boolean).join('_') || 'all-dates';
+    const calendarYear = approvedTicketHistoryCalendarMonth.getFullYear();
+    const calendarMonth = approvedTicketHistoryCalendarMonth.getMonth();
+    const calendarFirstDay = new Date(calendarYear, calendarMonth, 1);
+    const calendarStartOffset = calendarFirstDay.getDay();
+    const approvedTicketHistoryCalendarDays = Array.from({ length: 42 }, (_, index) => {
+      const date = new Date(calendarYear, calendarMonth, 1 - calendarStartOffset + index);
+      return {
+        date,
+        key: localDateToDateKey(date),
+        isCurrentMonth: date.getMonth() === calendarMonth
+      };
+    });
+    const approvedTicketHistoryCalendarTitle = new Intl.DateTimeFormat('en', {
+      month: 'long',
+      year: 'numeric'
+    }).format(approvedTicketHistoryCalendarMonth);
+    const approvedTicketHistoryCalendarRangeLabel = approvedTicketHistoryFrom
+      ? `${formatDate(approvedTicketHistoryFrom)} – ${approvedTicketHistoryTo ? formatDate(approvedTicketHistoryTo) : 'Select end date'}`
+      : 'Select travel date range';
+    const openApprovedTicketHistoryDatePicker = () => {
+      const initialDate = approvedTicketHistoryFrom
+        ? dateKeyToLocalDate(approvedTicketHistoryFrom)
+        : new Date();
+      setApprovedTicketHistoryCalendarMonth(new Date(
+        initialDate.getFullYear(),
+        initialDate.getMonth(),
+        1
+      ));
+      setIsApprovedTicketHistoryDatePickerOpen(true);
+    };
+    const selectApprovedTicketHistoryCalendarDate = (dateKey) => {
+      const selectedDate = dateKeyToLocalDate(dateKey);
+      setApprovedTicketHistoryCalendarMonth(new Date(
+        selectedDate.getFullYear(),
+        selectedDate.getMonth(),
+        1
+      ));
+
+      if (!approvedTicketHistoryFrom || approvedTicketHistoryTo || dateKey < approvedTicketHistoryFrom) {
+        setApprovedTicketHistoryFrom(dateKey);
+        setApprovedTicketHistoryTo('');
+        return;
+      }
+
+      setApprovedTicketHistoryTo(dateKey);
+      setIsApprovedTicketHistoryDatePickerOpen(false);
+    };
     const handleDownloadApprovedTicketHistory = () => {
       if (approvedTicketHistoryDateRangeInvalid || !filteredApprovedTicketHistory.length) return;
 
@@ -6943,43 +8149,16 @@ function App() {
       && (scheduleDriverFilter === 'all'
         || (trip.driver_id || trip.driver_name) === scheduleDriverFilter)
     ));
-    const normalizedDashboardSearch = adminSearchQuery.trim().toLowerCase();
-    const matchesDashboardSearch = (...values) => (
-      !normalizedDashboardSearch
-      || values.some((value) => String(value || '').toLowerCase().includes(normalizedDashboardSearch))
-    );
     const recentTickets = [...userData.tickets]
       .sort((left, right) => new Date(right.created_at || 0) - new Date(left.created_at || 0))
-      .filter((ticket) => matchesDashboardSearch(
-        ticket.id,
-        getRoute(ticket),
-        requesterName(ticket),
-        ticket.status
-      ))
       .slice(0, 4);
     const activeVehicleRows = userData.vehicles
       .filter((vehicle) => activeVehicleIds.has(vehicle.id) || vehicle.status === 'on_trip')
-      .filter((vehicle) => {
-        const trip = activeTripSchedules.find((item) => item.vehicle_id === vehicle.id);
-        return matchesDashboardSearch(
-          vehicle.plate_number,
-          vehicle.model,
-          vehicle.status,
-          trip?.driver_name,
-          trip ? getRoute(trip) : ''
-        );
-      })
       .slice(0, 4);
     const recentActivity = [...userData.schedules]
       .sort((left, right) => (
         new Date(right.updated_at || right.departure_at || 0)
         - new Date(left.updated_at || left.departure_at || 0)
-      ))
-      .filter((trip) => matchesDashboardSearch(
-        trip.driver_name,
-        trip.vehicle_plate_number,
-        getRoute(trip),
-        getTripStatusLabel(trip.status)
       ))
       .slice(0, 4);
     const movingVehicleCount = userData.vehicles.filter(
@@ -7227,16 +8406,6 @@ function App() {
                 controls="admin-sidebar-navigation"
                 className="admin-mobile-nav-toggle"
               />
-              <label className="admin-global-search">
-                <Search size={17} aria-hidden="true" />
-                <input
-                  type="search"
-                  value={adminSearchQuery}
-                  onChange={(event) => setAdminSearchQuery(event.target.value)}
-                  placeholder="Search trips, vehicles, drivers..."
-                  aria-label="Search dashboard trips, vehicles, and drivers"
-                />
-              </label>
               <div className="admin-topbar-actions">
                 <LiveClock compact />
                 <button
@@ -7889,7 +9058,10 @@ function App() {
                               className="secondary-btn"
                               onClick={() => {
                                 setRegistrationReviewError('');
-                                setRegistrationReviewDraft({ ...emptyRegistrationReviewDraft });
+                                setRegistrationReviewDraft({
+                                  ...emptyRegistrationReviewDraft,
+                                  role: request.requested_role || 'user'
+                                });
                                 setRegistrationReviewRequest(request);
                               }}
                               disabled={accountBusy}
@@ -7943,7 +9115,8 @@ function App() {
                     { value: 'all', label: 'All accounts' },
                     { value: 'user', label: 'Users' },
                     { value: 'driver', label: 'Drivers' },
-                    { value: 'admin', label: 'Admins' }
+                    { value: 'admin', label: 'Admins' },
+                    { value: 'guard', label: 'Guards' }
                   ].map((filter) => (
                     <button
                       type="button"
@@ -8182,7 +9355,10 @@ function App() {
                   <button
                     type="button"
                     className="schedule-refresh-btn schedule-history-btn"
-                    onClick={() => setIsApprovedTicketHistoryOpen(true)}
+                    onClick={() => {
+                      setIsApprovedTicketHistoryDatePickerOpen(false);
+                      setIsApprovedTicketHistoryOpen(true);
+                    }}
                     aria-label={`View approved ticket history (${approvedTicketHistory.length} tickets)`}
                     title="Approved ticket history"
                   >
@@ -8527,7 +9703,10 @@ function App() {
           <div
             className="modal-backdrop approved-ticket-history-backdrop"
             onMouseDown={(event) => {
-              if (event.target === event.currentTarget) setIsApprovedTicketHistoryOpen(false);
+              if (event.target === event.currentTarget) {
+                setIsApprovedTicketHistoryDatePickerOpen(false);
+                setIsApprovedTicketHistoryOpen(false);
+              }
             }}
           >
             <section
@@ -8541,7 +9720,15 @@ function App() {
                   <span className="badge admin-badge">Approved</span>
                   <h2 id="approved-ticket-history-title">Ticket history</h2>
                 </div>
-                <button type="button" onClick={() => setIsApprovedTicketHistoryOpen(false)}>Close</button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsApprovedTicketHistoryDatePickerOpen(false);
+                    setIsApprovedTicketHistoryOpen(false);
+                  }}
+                >
+                  Close
+                </button>
               </div>
               <p className="booking-intro">
                 Search by requester name, username, or ticket number, and filter by travel date.
@@ -8561,34 +9748,113 @@ function App() {
                 </span>
               </label>
               <div className="approved-ticket-history-controls">
-                <label htmlFor="approved-ticket-history-from">
-                  From date
-                  <input
-                    id="approved-ticket-history-from"
-                    type="date"
-                    value={approvedTicketHistoryFrom}
-                    max={approvedTicketHistoryTo || undefined}
-                    aria-invalid={approvedTicketHistoryDateRangeInvalid}
-                    onChange={(event) => setApprovedTicketHistoryFrom(event.target.value)}
-                  />
-                </label>
-                <label htmlFor="approved-ticket-history-to">
-                  To date
-                  <input
-                    id="approved-ticket-history-to"
-                    type="date"
-                    value={approvedTicketHistoryTo}
-                    min={approvedTicketHistoryFrom || undefined}
-                    aria-invalid={approvedTicketHistoryDateRangeInvalid}
-                    onChange={(event) => setApprovedTicketHistoryTo(event.target.value)}
-                  />
-                </label>
+                <div className="approved-ticket-history-range-picker">
+                  <button
+                    type="button"
+                    className="approved-ticket-history-range-trigger"
+                    aria-haspopup="dialog"
+                    aria-expanded={isApprovedTicketHistoryDatePickerOpen}
+                    aria-controls="approved-ticket-history-calendar"
+                    aria-label={`Choose travel date range. ${approvedTicketHistoryCalendarRangeLabel}`}
+                    onClick={() => {
+                      if (isApprovedTicketHistoryDatePickerOpen) {
+                        setIsApprovedTicketHistoryDatePickerOpen(false);
+                      } else {
+                        openApprovedTicketHistoryDatePicker();
+                      }
+                    }}
+                  >
+                    <CalendarDays size={18} aria-hidden="true" />
+                    <span>
+                      <small>Travel date</small>
+                      <strong>{approvedTicketHistoryCalendarRangeLabel}</strong>
+                    </span>
+                  </button>
+                  {isApprovedTicketHistoryDatePickerOpen && (
+                    <div
+                      id="approved-ticket-history-calendar"
+                      className="approved-ticket-history-calendar"
+                      role="dialog"
+                      aria-label="Choose travel date range"
+                      onKeyDown={(event) => {
+                        if (event.key === 'Escape') {
+                          event.stopPropagation();
+                          setIsApprovedTicketHistoryDatePickerOpen(false);
+                        }
+                      }}
+                    >
+                      <header>
+                        <button
+                          type="button"
+                          aria-label="Previous month"
+                          onClick={() => setApprovedTicketHistoryCalendarMonth(
+                            new Date(calendarYear, calendarMonth - 1, 1)
+                          )}
+                        >
+                          <ChevronLeft size={17} aria-hidden="true" />
+                        </button>
+                        <strong>{approvedTicketHistoryCalendarTitle}</strong>
+                        <button
+                          type="button"
+                          aria-label="Next month"
+                          onClick={() => setApprovedTicketHistoryCalendarMonth(
+                            new Date(calendarYear, calendarMonth + 1, 1)
+                          )}
+                        >
+                          <ChevronRight size={17} aria-hidden="true" />
+                        </button>
+                      </header>
+                      <div className="approved-ticket-history-calendar-weekdays" aria-hidden="true">
+                        {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => (
+                          <span key={day}>{day}</span>
+                        ))}
+                      </div>
+                      <div className="approved-ticket-history-calendar-days">
+                        {approvedTicketHistoryCalendarDays.map(({ date, key, isCurrentMonth }) => {
+                          const isRangeStart = key === approvedTicketHistoryFrom;
+                          const isRangeEnd = key === approvedTicketHistoryTo;
+                          const isInRange = Boolean(
+                            approvedTicketHistoryFrom
+                            && approvedTicketHistoryTo
+                            && key > approvedTicketHistoryFrom
+                            && key < approvedTicketHistoryTo
+                          );
+                          const dayClassName = [
+                            'approved-ticket-history-calendar-day',
+                            !isCurrentMonth && 'is-outside-month',
+                            isInRange && 'is-in-range',
+                            (isRangeStart || isRangeEnd) && 'is-range-edge'
+                          ].filter(Boolean).join(' ');
+
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              className={dayClassName}
+                              aria-label={formatDate(key)}
+                              aria-pressed={isRangeStart || isRangeEnd}
+                              onClick={() => selectApprovedTicketHistoryCalendarDate(key)}
+                            >
+                              {date.getDate()}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p>
+                        {approvedTicketHistoryFrom && !approvedTicketHistoryTo
+                          ? 'Choose an end date.'
+                          : 'Choose a start date.'}
+                      </p>
+                    </div>
+                  )}
+                </div>
                 <button
                   type="button"
                   className="secondary-btn"
                   onClick={() => {
                     setApprovedTicketHistoryFrom('');
                     setApprovedTicketHistoryTo('');
+                    setIsApprovedTicketHistoryDatePickerOpen(false);
                   }}
                   disabled={!approvedTicketHistoryFrom && !approvedTicketHistoryTo}
                 >
@@ -8646,6 +9912,7 @@ function App() {
                           type="button"
                           className="secondary-btn"
                           onClick={() => {
+                            setIsApprovedTicketHistoryDatePickerOpen(false);
                             setIsApprovedTicketHistoryOpen(false);
                             if (linkedSchedule) handleShowTripTicket(linkedSchedule);
                             else setViewingTicket(ticket);
@@ -8842,29 +10109,19 @@ function App() {
                     onChange={(event) => setAssignmentDraft({ ...assignmentDraft, vehicleId: event.target.value })}
                     required
                   >
-                    <option value="">Select an available vehicle</option>
-                    {userData.vehicles
-                      .map((vehicle) => {
-                        const canSelectVehicle = availableVehicleIds.has(vehicle.id);
-                        const unavailableReason = vehicle.status === 'under_maintenance'
-                          ? ' · under maintenance'
-                          : activeVehicleIds.has(vehicle.id)
-                            ? ' · on an active trip'
-                            : !canSelectVehicle
-                              ? ` · ${vehicle.status.replaceAll('_', ' ')}`
-                              : '';
-                        return (
-                          <option key={vehicle.id} value={vehicle.id} disabled={!canSelectVehicle}>
-                            {vehicle.plate_number} · {vehicle.model}
-                            {unavailableReason}
-                          </option>
-                        );
-                      })}
+                    <option value="">
+                      {availableAssignmentVehicles.length
+                        ? 'Select an available vehicle'
+                        : 'No vehicles available for this date'}
+                    </option>
+                    {availableAssignmentVehicles.map((vehicle) => (
+                      <option key={vehicle.id} value={vehicle.id}>
+                        {vehicle.plate_number} · {vehicle.model}
+                      </option>
+                    ))}
                   </select>
-                  {userData.vehicles.some((vehicle) => (
-                    vehicle.status === 'under_maintenance'
-                  )) && (
-                    <small>Vehicles under maintenance are disabled and cannot be assigned.</small>
+                  {!availableAssignmentVehicles.length && (
+                    <small>No vehicles are free on this date. Choose another date or complete/cancel an existing assignment.</small>
                   )}
                 </label>
                 <label>
@@ -8882,12 +10139,20 @@ function App() {
                         null,
                         userData.leaveRequests
                       );
+                      const nextAvailableVehicles = getAvailableVehiclesForDate(
+                        userData.vehicles,
+                        userData.schedules,
+                        departureAt.slice(0, 10)
+                      );
                       setAssignmentDraft((currentDraft) => ({
                         ...currentDraft,
                         departureAt,
                         driverId: nextAvailableDrivers.some((driver) => driver.id === currentDraft.driverId)
                           ? currentDraft.driverId
-                          : nextAvailableDrivers[0]?.id || ''
+                          : nextAvailableDrivers[0]?.id || '',
+                        vehicleId: nextAvailableVehicles.some((vehicle) => vehicle.id === currentDraft.vehicleId)
+                          ? currentDraft.vehicleId
+                          : nextAvailableVehicles[0]?.id || ''
                       }));
                     }}
                     required
@@ -8976,6 +10241,7 @@ function App() {
                   >
                     <option value="user">User</option>
                     <option value="driver">Driver</option>
+                    <option value="guard">Guard</option>
                   </select>
                   <small id="registration-review-role-help">
                     Choose the kind of account to create after this ID is approved.
@@ -9122,7 +10388,7 @@ function App() {
               <p className="booking-intro">
                 {accountDraft.registrationRequestId
                   ? 'Set the login name and password. The approved applicant details are locked to this request.'
-                  : 'Add a phone number for User and Driver accounts. No email address is required.'}
+                  : 'Add a phone number for User, Driver, and Guard accounts. No email address is required.'}
               </p>
               {accountDraft.registrationRequestId && (
                 <p className="form-message success-message" role="status">
@@ -9177,6 +10443,7 @@ function App() {
                   >
                     <option value="user">User</option>
                     <option value="driver">Driver</option>
+                    <option value="guard">Guard</option>
                     <option value="admin">Admin</option>
                   </select>
                 </label>
@@ -9360,6 +10627,7 @@ function App() {
                   >
                     <option value="user">User</option>
                     <option value="driver">Driver</option>
+                    <option value="guard">Guard</option>
                   </select>
                 </label>
                 <label>
@@ -9872,7 +11140,7 @@ function App() {
   };
 
   const isOperationsWorkspace = !userData.authRequired
-    && ['admin', 'driver'].includes(userData.profile?.role);
+    && ['admin', 'driver', 'guard'].includes(userData.profile?.role);
   const isUserWorkspace = !userData.authRequired && userData.profile?.role === 'user';
   return (
     <div className={`page-shell${userData.authRequired ? ' auth-shell' : ''}${isOperationsWorkspace ? ' admin-page-shell' : ''}${userData.profile?.role === 'admin' && isAdminDarkMode ? ' admin-dark-mode' : ''}${isUserWorkspace ? ' user-portal-shell' : ''}`}>
@@ -9911,7 +11179,9 @@ function App() {
           ? renderAdminView()
           : userData.profile?.role === 'driver'
             ? renderDriverView()
-            : renderUserView()}
+            : userData.profile?.role === 'guard'
+              ? renderGuardView()
+              : renderUserView()}
     </div>
   );
 }

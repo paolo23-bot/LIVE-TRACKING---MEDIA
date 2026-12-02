@@ -6,7 +6,7 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS'
 };
 
-const accountRoles = ['user', 'driver', 'admin'] as const;
+const accountRoles = ['user', 'driver', 'admin', 'guard'] as const;
 type AccountRole = typeof accountRoles[number];
 const internalAuthDomain = 'accounts.live-track.invalid';
 const passwordPolicyError = 'Passwords must be 8 to 72 characters and include at least one letter, one number, and one special character.';
@@ -166,7 +166,7 @@ Deno.serve(async (request) => {
     });
     const profileAccounts = (profiles || [])
       .filter((profile) => (
-        ['user', 'driver', 'admin'].includes(profile.role)
+        ['user', 'driver', 'admin', 'guard'].includes(profile.role)
         && !managedUserIds.has(profile.id)
       ))
       .map((profile) => ({
@@ -205,8 +205,8 @@ Deno.serve(async (request) => {
       return jsonResponse(400, { error: 'Choose a registration request and a valid review decision.' });
     }
     if (decision === 'approve') {
-      if (requestedRole !== 'user' && requestedRole !== 'driver') {
-        return jsonResponse(400, { error: 'Choose whether this approved ID will create a User or Driver account.' });
+      if (requestedRole !== 'user' && requestedRole !== 'driver' && requestedRole !== 'guard') {
+        return jsonResponse(400, { error: 'Choose whether this approved ID will create a User, Driver, or Guard account.' });
       }
       if (!/^[A-Z0-9][A-Z0-9._/-]{1,63}$/.test(employeeId)) {
         return jsonResponse(400, { error: 'Enter the PTV employee ID shown on the uploaded photo.' });
@@ -226,7 +226,7 @@ Deno.serve(async (request) => {
       if (requestedRole === 'user' && !isAllowedDepartment(department)) {
         return jsonResponse(400, { error: 'Choose a listed department or enter a valid custom department in uppercase.' });
       }
-      if (requestedRole === 'driver' && department) {
+      if (requestedRole !== 'user' && department) {
         return jsonResponse(400, { error: 'Departments can only be assigned to User accounts.' });
       }
     }
@@ -334,8 +334,8 @@ Deno.serve(async (request) => {
 
     const role = managedAccount?.role || profile.role;
     const username = managedAccount?.username || profile.email?.split('@')[0] || profile.full_name || 'Unknown account';
-    if (role !== 'user' && role !== 'driver') {
-      return jsonResponse(403, { error: 'Only User and Driver accounts can be changed or deleted.' });
+    if (!['user', 'driver', 'guard'].includes(role)) {
+      return jsonResponse(403, { error: 'Only User, Driver, and Guard accounts can be changed or deleted.' });
     }
 
     if (action === 'reset-password') {
@@ -414,8 +414,8 @@ Deno.serve(async (request) => {
     if (!fullName || fullName.length > 150) {
       return jsonResponse(400, { error: 'Enter a display name with no more than 150 characters.' });
     }
-    if (updatedRole !== 'user' && updatedRole !== 'driver') {
-      return jsonResponse(400, { error: 'Accounts can only be changed to User or Driver.' });
+    if (updatedRole !== 'user' && updatedRole !== 'driver' && updatedRole !== 'guard') {
+      return jsonResponse(400, { error: 'Accounts can only be changed to User, Driver, or Guard.' });
     }
     if (phoneNumber.length > 32) {
       return jsonResponse(400, { error: 'Phone numbers must be 32 characters or fewer.' });
@@ -427,7 +427,7 @@ Deno.serve(async (request) => {
     if (updatedRole === 'user' && !isAllowedDepartment(department)) {
       return jsonResponse(400, { error: 'Choose a listed department or enter a valid custom department in uppercase.' });
     }
-    if (updatedRole === 'driver' && department) {
+    if (updatedRole !== 'user' && department) {
       return jsonResponse(400, { error: 'Departments can only be assigned to User accounts.' });
     }
     if (password && !isValidPassword(password)) {

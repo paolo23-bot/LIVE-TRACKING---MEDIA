@@ -8,6 +8,7 @@ const corsHeaders = {
 
 const maxImageBytes = 5 * 1024 * 1024;
 const allowedImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const requestedRoles = new Set(['user', 'driver', 'guard']);
 
 const jsonResponse = (status: number, body: Record<string, unknown>) => new Response(
   JSON.stringify(body),
@@ -56,6 +57,11 @@ Deno.serve(async (request) => {
   if (!(image instanceof File) || !image.size) {
     return jsonResponse(400, { error: 'Take or upload a clear photo of your PTV ID.' });
   }
+  const roleValue = form.get('role');
+  const requestedRole = roleValue === null ? 'user' : roleValue;
+  if (typeof requestedRole !== 'string' || !requestedRoles.has(requestedRole)) {
+    return jsonResponse(400, { error: 'Choose User, Driver, or Guard registration.' });
+  }
   if (image.size > maxImageBytes) {
     return jsonResponse(413, { error: 'ID photos must be 5 MB or smaller.' });
   }
@@ -89,7 +95,7 @@ Deno.serve(async (request) => {
   const { error: insertError } = await serviceClient
     .from('account_registration_requests')
     .insert({
-      requested_role: 'user',
+      requested_role: requestedRole,
       id_image_path: imagePath
     });
   if (insertError) {
