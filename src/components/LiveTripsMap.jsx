@@ -180,6 +180,7 @@ function LiveTripsMap({
   const initialBoundsKeyRef = useRef('');
   const geocodeCacheRef = useRef(new Map());
   const [routeResults, setRouteResults] = useState([]);
+  const [mapSizeReady, setMapSizeReady] = useState(false);
   const [routesLoading, setRoutesLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTripId, setSelectedTripId] = useState(null);
@@ -383,6 +384,7 @@ function LiveTripsMap({
 
   useEffect(() => {
     if (!mapContainerRef.current || (!hasTrips && !showMapWhenEmpty)) return undefined;
+    setMapSizeReady(false);
 
     const map = L.map(mapContainerRef.current, {
       center: fallbackCenter,
@@ -398,10 +400,16 @@ function LiveTripsMap({
     L.control.scale({ position: 'bottomleft', imperial: false }).addTo(map);
     mapRef.current = map;
 
+    const updateMapSize = () => {
+      map.invalidateSize({ pan: false });
+      const size = map.getSize();
+      setMapSizeReady(size.x > 0 && size.y > 0);
+    };
     const observer = typeof ResizeObserver === 'undefined'
       ? null
-      : new ResizeObserver(() => map.invalidateSize({ pan: false }));
+      : new ResizeObserver(updateMapSize);
     observer?.observe(mapContainerRef.current);
+    updateMapSize();
 
     return () => {
       observer?.disconnect();
@@ -591,7 +599,9 @@ function LiveTripsMap({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
+    if (!map || !mapSizeReady) return;
+    const mapSize = map.getSize();
+    if (!mapSize.x || !mapSize.y) return;
 
     layerRef.current?.remove();
     const layer = L.featureGroup().addTo(map);
@@ -696,7 +706,7 @@ function LiveTripsMap({
     } else if (!visibleTrips.length) {
       map.setView(fallbackCenter, 11);
     }
-  }, [routeResults, selectedTripId, visibleTrips]);
+  }, [mapSizeReady, routeResults, selectedTripId, visibleTrips]);
 
   const searchControls = (
     <>
