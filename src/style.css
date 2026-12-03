@@ -1066,6 +1066,18 @@ button {
   flex: 1 1 auto;
 }
 
+.ticket-details-value .ticket-passenger-name-list {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding-left: 1.25rem;
+  font-weight: 700;
+}
+
+.ticket-passenger-name-list li {
+  overflow-wrap: anywhere;
+}
+
 .ticket-detail-edit-action {
   flex: 0 0 auto;
   padding: 0;
@@ -5510,7 +5522,15 @@ button:disabled {
   position: relative;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 12px;
+  margin-left: auto;
+}
+
+.admin-topbar-actions > button {
+  flex: 0 0 auto;
+  min-height: 37px;
+  white-space: nowrap;
 }
 
 .admin-system-status {
@@ -5712,12 +5732,14 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 9px;
+  min-height: 37px;
   padding: 4px 9px 4px 5px;
   border: 1px solid #dce5f2;
   border-radius: 9px;
   background: #fff;
   color: #173265;
   text-align: left;
+  white-space: nowrap;
 }
 
 .admin-profile-avatar {
@@ -5735,19 +5757,32 @@ button:disabled {
 .admin-profile-button > span:nth-child(2) {
   display: grid;
   gap: 1px;
+  line-height: 1.15;
 }
 
 .admin-profile-button strong {
   max-width: 145px;
   overflow: hidden;
   font-size: 0.72rem;
+  line-height: 1.15;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .admin-profile-button small {
+  max-width: 145px;
+  overflow: hidden;
   color: #6b7d98;
   font-size: 0.62rem;
+  line-height: 1.15;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-profile-button > span:last-child {
+  display: grid;
+  place-items: center;
+  line-height: 1;
 }
 
 .admin-signout-button {
@@ -6983,6 +7018,19 @@ button:disabled {
 
   .admin-page-shell .admin-topbar {
     position: relative;
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+  }
+
+  .admin-page-shell .admin-topbar-actions {
+    grid-column: 1 / -1;
+    min-width: 0;
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 6px;
   }
 
   .admin-page-shell .admin-data-grid {
@@ -9765,6 +9813,31 @@ button:disabled {
   border-bottom: 1px solid #e7edf5;
 }
 
+.guard-history-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px 0;
+  color: #5e7694;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.guard-history-controls input {
+  min-height: 38px;
+  padding: 7px 10px;
+  border: 1px solid #dce5f1;
+  border-radius: 8px;
+  background: #fff;
+  color: #19335f;
+  font: inherit;
+}
+
+.guard-history-controls input:focus-visible {
+  outline: 2px solid #176fce;
+  outline-offset: 2px;
+}
+
 .guard-history > .guard-trip-cards {
   padding: 14px;
 }
@@ -10091,6 +10164,11 @@ button:disabled {
 
   .guard-history > .guard-trip-cards {
     padding: 10px;
+  }
+
+  .guard-history-controls {
+    flex-wrap: wrap;
+    padding: 12px 12px 0;
   }
 
   .guard-trip-card {
@@ -11133,6 +11211,35 @@ button:disabled {
 
 .driver-requests-card .driver-reference-table {
   min-width: 690px;
+}
+
+.driver-request-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  margin-bottom: 10px;
+  padding: 0 10px;
+  border: 1px solid #dce5f1;
+  border-radius: 8px;
+  background: #fff;
+  color: #74839a;
+}
+
+.driver-request-search:focus-within {
+  outline: 2px solid #176fce;
+  outline-offset: 2px;
+}
+
+.driver-request-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #19335f;
+  font: inherit;
+  font-size: 0.7rem;
 }
 
 .driver-reference-footer {
@@ -12716,6 +12823,14 @@ button:disabled {
   border-bottom: 1px solid #edf1f7;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.user-requested-time {
+  display: block;
+  margin-top: 2px;
+  color: #7888a0;
+  font-size: 0.92em;
+  line-height: 1.2;
 }
 
 .user-request-table tbody tr:last-child td {
@@ -14793,7 +14908,9 @@ button:disabled {
   }
 
   .admin-page-shell .admin-topbar-actions {
-    justify-content: flex-start;
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 6px;
   }
 
@@ -14802,15 +14919,25 @@ button:disabled {
   }
 
   .admin-page-shell .admin-profile-button {
-    flex: 0 0 38px;
-    justify-content: center;
-    width: 38px;
+    flex: 0 1 auto;
+    justify-content: flex-start;
+    width: auto;
+    max-width: min(170px, 42vw);
     height: 36px;
-    gap: 0;
-    padding: 3px;
+    gap: 6px;
+    padding: 3px 6px 3px 3px;
   }
 
-  .admin-page-shell .admin-profile-button > span:not(.admin-profile-avatar) {
+  .admin-page-shell .admin-profile-button > span:nth-child(2) {
+    display: grid;
+    min-width: 0;
+  }
+
+  .admin-page-shell .admin-profile-button > span:last-child {
+    display: grid;
+  }
+
+  .admin-page-shell .admin-profile-button small {
     display: none;
   }
 }
@@ -15187,7 +15314,7 @@ button:disabled {
 
 .admin-it-support-details {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -15228,6 +15355,28 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
+.admin-it-support-contact-link {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  color: #245181;
+  font-size: 0.76rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+.admin-it-support-contact-link:hover {
+  text-decoration: underline;
+}
+
+.admin-it-support-contact-link:focus-visible {
+  border-radius: 3px;
+  outline: 2px solid #6ea2e8;
+  outline-offset: 2px;
+}
+
 .admin-page-shell.admin-dark-mode .admin-it-support-icon {
   background: #203b5a;
   color: #b7d4ff;
@@ -15252,6 +15401,10 @@ button:disabled {
 
 .admin-page-shell.admin-dark-mode .admin-it-support-detail strong {
   color: var(--admin-dark-text);
+}
+
+.admin-page-shell.admin-dark-mode .admin-it-support-contact-link {
+  color: #b7d4ff;
 }
 
 @media (max-width: 760px) {

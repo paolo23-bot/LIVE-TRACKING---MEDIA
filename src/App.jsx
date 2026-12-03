@@ -5,6 +5,7 @@ import {
   Camera,
   CalendarDays,
   CarFront,
+  ChevronDown,
   ChartNoAxesColumnIncreasing,
   Check,
   ChevronLeft,
@@ -22,7 +23,6 @@ import {
   LockKeyhole,
   LogIn,
   LogOut,
-  Mail,
   Menu,
   Maximize2,
   MapPin,
@@ -83,6 +83,38 @@ const adminPageByHash = {
   'leave-requests': 'leave-requests',
   reports: 'reports'
 };
+const adminSupportContacts = [
+  {
+    name: 'Adrian paolo sabio',
+    phone: '09682070039',
+    facebook: 'https://www.facebook.com/adrian.paolo.sabio.2024'
+  },
+  {
+    name: 'Reiden Gopuz',
+    phone: '09682758949',
+    facebook: 'https://www.facebook.com/reiden.gapuz'
+  },
+  {
+    name: 'John Paul Sabugo',
+    phone: '09264490591',
+    facebook: 'https://www.facebook.com/johnpaul.villasabugo'
+  },
+  {
+    name: 'Kyle Mendoza',
+    phone: '09691567839',
+    facebook: 'https://www.facebook.com/kylejanmar'
+  },
+  {
+    name: 'Niel John Llabres',
+    phone: '09773183168',
+    facebook: 'https://www.facebook.com/nieljohn.llabres.1'
+  },
+  {
+    name: 'Aldrich Alejandro',
+    phone: '09210734127',
+    facebook: 'https://www.facebook.com/aldrich.alejandro.96'
+  }
+];
 const userPageIds = new Set([
   'overview',
   'tickets',
@@ -359,6 +391,20 @@ const getField = (record, names) => {
     if (value !== null && value !== undefined && value !== '') return value;
   }
   return null;
+};
+
+const matchesTicketReferenceSearch = (query, ...records) => {
+  const normalizedQuery = String(query || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!normalizedQuery) return false;
+
+  return records.some((record) => (
+    ['ticket_code', 'ticket_number', 'ticket_id', 'id'].some((field) => {
+      const reference = String(record?.[field] || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      return normalizedQuery.length === 4
+        ? reference.endsWith(normalizedQuery)
+        : reference.includes(normalizedQuery);
+    })
+  ));
 };
 
 const formatDate = (value) => {
@@ -750,6 +796,7 @@ function App() {
   const [userData, setUserData] = useState(emptyUserData);
   const [refreshKey, setRefreshKey] = useState(0);
   const [guardTripFilter, setGuardTripFilter] = useState('all');
+  const [guardHistoryDate, setGuardHistoryDate] = useState(() => localDateToDateKey(new Date()));
   const [guardTripSearchInput, setGuardTripSearchInput] = useState('');
   const [guardTripSearch, setGuardTripSearch] = useState('');
   const [authRole, setAuthRole] = useState('user');
@@ -862,6 +909,7 @@ function App() {
   ));
   const [driverAccomplishmentYear, setDriverAccomplishmentYear] = useState('');
   const [driverAccomplishmentMonth, setDriverAccomplishmentMonth] = useState('');
+  const [driverTicketSearch, setDriverTicketSearch] = useState('');
   const [isDriverSettingsOpen, setIsDriverSettingsOpen] = useState(false);
   const [isEditingDriverName, setIsEditingDriverName] = useState(false);
   const [driverNameDraft, setDriverNameDraft] = useState('');
@@ -2523,7 +2571,7 @@ function App() {
   };
 
   const handleMarkRemindersRead = async () => {
-    if (!supabase || !userData.profile) return;
+    if (!supabase || !userData.profile) return false;
     setNotificationError('');
 
     const { error } = await supabase
@@ -2534,14 +2582,20 @@ function App() {
 
     if (error) {
       setNotificationError(`Could not update reminders: ${error.message}`);
-      return;
+      return false;
     }
 
     setRefreshKey((key) => key + 1);
+    return true;
   };
 
-  const navigateUserPage = (page) => {
+  const navigateUserPage = (page, acknowledgeNotifications = false) => {
     if (!userPageIds.has(page)) return;
+    if (acknowledgeNotifications) {
+      handleMarkRemindersRead().then((markedRead) => {
+        if (!markedRead) setIsUserNotificationsOpen(true);
+      });
+    }
     const nextHash = `#${page}`;
     if (window.location.hash !== nextHash) window.history.pushState(null, '', nextHash);
     setActiveUserNav(page);
@@ -4844,11 +4898,10 @@ function App() {
     const filteredTickets = userData.tickets.filter((ticket) => {
       const ticketSchedule = userData.schedules.find((item) => item.ticket_id === ticket.id);
       return matchesSearch(
-        getField(ticket, ['ticket_number', 'ticket_code', 'id']),
         ticket.purpose,
         ticket.status,
         getRoute(ticketSchedule || ticket)
-      );
+      ) || matchesTicketReferenceSearch(normalizedSearch, ticket);
     });
     const approvedRequestCount = userData.tickets.filter(
       (ticket) => ['approved', 'confirmed', 'assigned'].includes(
@@ -4951,6 +5004,11 @@ function App() {
                   <>
                     <Icon size={16} aria-hidden="true" />
                     <span>{label}</span>
+                    {unreadReminderCount > 0 && (
+                      <span className="user-nav-count" aria-label={`${unreadReminderCount} unread updates`}>
+                        {unreadReminderCount > 9 ? '9+' : unreadReminderCount}
+                      </span>
+                    )}
                   </>
                 );
 
@@ -4961,7 +5019,7 @@ function App() {
                     href={`#${id}`}
                     onClick={(event) => {
                       event.preventDefault();
-                      navigateUserPage(id);
+                      navigateUserPage(id, unreadReminderCount > 0);
                     }}
                     title={label}
                   >
@@ -5001,7 +5059,7 @@ function App() {
                   type="search"
                   value={userDashboardSearch}
                   onChange={(event) => setUserDashboardSearch(event.target.value)}
-                  placeholder="Search requests, locations, or reference no..."
+                  placeholder="Search requests, locations, or full TKT / last 4..."
                   aria-label="Search trip requests"
                 />
               </label>
@@ -5368,6 +5426,9 @@ function App() {
                         ) : filteredTickets.length ? (
                           filteredTickets.map((ticket) => {
                             const status = ticketStatusLabel(ticket);
+                            const requestedAt = getField(ticket, ['created_at']);
+                            const requestedDate = requestedAt
+                              || getField(ticket, ['travel_date', 'booking_date']);
                             const linkedTrip = userData.schedules.find((item) => item.ticket_id === ticket.id);
                             const destination = getField(ticket, ['destination', 'to', 'dropoff_location', 'end_location'])
                               || (linkedTrip ? getRoute(linkedTrip) : getRoute(ticket));
@@ -5377,7 +5438,8 @@ function App() {
                                 <td>{ticket.purpose || '—'}</td>
                                 <td>{destination}</td>
                                 <td>
-                                  {formatDate(getField(ticket, ['created_at', 'travel_date', 'booking_date']))}
+                                  {formatDate(requestedDate)}
+                                  {requestedAt && <small className="user-requested-time">{formatTime(requestedAt)}</small>}
                                 </td>
                                 <td><span className={`user-request-status ${getStatusClass(status)}`}>{status}</span></td>
                                 <td>
@@ -5863,7 +5925,13 @@ function App() {
               ) : (
                 <>
                   <div className="ticket-details-value">
-                    <strong>{passengerNames.length ? passengerNames.join(', ') : 'Not recorded'}</strong>
+                    {passengerNames.length ? (
+                      <ol className="ticket-passenger-name-list">
+                        {passengerNames.map((name, index) => (
+                          <li key={`${index}-${name}`}>{name}</li>
+                        ))}
+                      </ol>
+                    ) : <strong>Not recorded</strong>}
                     {canAdminEditScheduledDetails && (
                       <button
                         type="button"
@@ -6185,6 +6253,15 @@ function App() {
         new Date(right.returned_at || right.departure_at || 0)
         - new Date(left.returned_at || left.departure_at || 0)
       ));
+    const completedGuardTripsForDate = completedGuardTrips.filter((trip) => {
+      const returnDate = trip.returned_at || trip.updated_at;
+      if (!returnDate) return false;
+      if (typeof returnDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(returnDate)) {
+        return returnDate === guardHistoryDate;
+      }
+      const date = new Date(returnDate);
+      return !Number.isNaN(date.getTime()) && localDateToDateKey(date) === guardHistoryDate;
+    });
     const awaitingDepartureCount = activeGuardTrips.filter(
       (trip) => trip.status === 'scheduled' && !trip.guard_departed_at
     ).length;
@@ -6220,32 +6297,37 @@ function App() {
             : trip.status === 'returning'
       ));
     const normalizedGuardTripSearch = guardTripSearch.trim().toLowerCase();
-    const searchedGuardTrips = normalizedGuardTripSearch
-      ? filteredGuardTrips.filter((trip) => {
-        const ticket = userData.tickets.find((item) => item.id === trip.ticket_id);
-        const driverProfile = userData.profiles.find(
-          (profile) => String(profile.id) === String(trip.driver_id)
-        );
-        const searchableValues = [
-          getField(ticket, ['ticket_code', 'ticket_number']),
-          trip.ticket_id,
-          trip.id,
-          trip.driver_name,
-          trip.driver_full_name,
-          trip.driver_username,
-          ticket?.driver_name,
-          ticket?.driver_full_name,
-          ticket?.driver_username,
-          driverProfile?.full_name,
-          driverProfile?.username,
-          trip.vehicle_plate_number,
-          ticket?.vehicle_plate_number
-        ];
-        return searchableValues.some((value) => (
-          String(value || '').toLowerCase().includes(normalizedGuardTripSearch)
-        ));
-      })
-      : filteredGuardTrips;
+    const matchesGuardTripSearch = (trip) => {
+      if (!normalizedGuardTripSearch) return true;
+      const ticket = userData.tickets.find((item) => item.id === trip.ticket_id);
+      const driverProfile = userData.profiles.find(
+        (profile) => String(profile.id) === String(trip.driver_id)
+      );
+      const searchableValues = [
+        getField(ticket, ['ticket_code', 'ticket_number']),
+        trip.ticket_id,
+        trip.id,
+        trip.driver_name,
+        trip.driver_full_name,
+        trip.driver_username,
+        ticket?.driver_name,
+        ticket?.driver_full_name,
+        ticket?.driver_username,
+        driverProfile?.full_name,
+        driverProfile?.username,
+        trip.vehicle_plate_number,
+        ticket?.vehicle_plate_number
+      ];
+      return searchableValues.some((value) => (
+        String(value || '').toLowerCase().includes(normalizedGuardTripSearch)
+      )) || matchesTicketReferenceSearch(
+        normalizedGuardTripSearch,
+        ticket,
+        trip
+      );
+    };
+    const searchedGuardTrips = filteredGuardTrips.filter(matchesGuardTripSearch);
+    const searchedCompletedGuardTrips = completedGuardTripsForDate.filter(matchesGuardTripSearch);
     const renderGuardTripCard = (trip, isHistory = false) => {
       const ticket = userData.tickets.find((item) => item.id === trip.ticket_id);
       const ticketCode = getField(ticket, ['ticket_code', 'ticket_number'])
@@ -6369,10 +6451,10 @@ function App() {
               <input
                 id="guard-trip-search"
                 type="search"
-                aria-label="Search trips by plate number, driver name or username, or ticket ID"
+                aria-label="Search trips by plate, driver name or username, full ticket code, or its last 4 characters"
                 value={guardTripSearchInput}
                 onChange={(event) => setGuardTripSearchInput(event.target.value)}
-                placeholder="Plate number, driver name/username, or TKT-ID"
+                placeholder="Plate, driver name/username, or full TKT / last 4"
               />
               <button type="submit">Search</button>
               {guardTripSearch && (
@@ -6427,14 +6509,28 @@ function App() {
           <details className="guard-history">
             <summary>
               <span>Trip history</span>
-              <strong>{completedTripCount} returned</strong>
+              <strong>{searchedCompletedGuardTrips.length} returned</strong>
             </summary>
-            {completedGuardTrips.length ? (
+            <div className="guard-history-controls">
+              <label htmlFor="guard-history-date">Returned on</label>
+              <input
+                id="guard-history-date"
+                type="date"
+                max={localDateToDateKey(new Date())}
+                value={guardHistoryDate}
+                onChange={(event) => setGuardHistoryDate(event.target.value)}
+              />
+            </div>
+            {searchedCompletedGuardTrips.length ? (
               <div className="guard-trip-cards">
-                {completedGuardTrips.map((trip) => renderGuardTripCard(trip, true))}
+                {searchedCompletedGuardTrips.map((trip) => renderGuardTripCard(trip, true))}
               </div>
             ) : (
-              <p className="guard-empty-state">Returned trips will appear here after Guard confirmation.</p>
+              <p className="guard-empty-state">
+                {normalizedGuardTripSearch
+                  ? `No returned trips match "${guardTripSearch}" on ${formatDate(guardHistoryDate)}.`
+                  : `No trips were returned on ${formatDate(guardHistoryDate)}. Choose another date to view saved history.`}
+              </p>
             )}
           </details>
 
@@ -6450,6 +6546,12 @@ function App() {
       new Date(right.departure_at || right.scheduled_date || right.created_at || 0)
       - new Date(left.departure_at || left.scheduled_date || left.created_at || 0)
     ));
+    const normalizedDriverTicketSearch = driverTicketSearch.trim();
+    const filteredDriverRequests = userData.tickets.filter((ticket) => {
+      if (!normalizedDriverTicketSearch) return true;
+      const linkedTrip = userData.schedules.find((trip) => trip.ticket_id === ticket.id);
+      return matchesTicketReferenceSearch(normalizedDriverTicketSearch, ticket, linkedTrip);
+    });
     const completedAssignedTrips = sortedAssignedTrips.filter((trip) => trip.status === 'completed');
     const getAccomplishmentDateKey = (trip) => {
       const value = trip.returned_at || trip.updated_at;
@@ -7234,14 +7336,24 @@ function App() {
                 <header className="driver-card-heading">
                   <div><ClipboardList size={18} aria-hidden="true" /><h2>Trip Requests</h2></div>
                 </header>
+                <label className="driver-request-search">
+                  <Search size={16} aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={driverTicketSearch}
+                    onChange={(event) => setDriverTicketSearch(event.target.value)}
+                    placeholder="Search by full TKT code or last 4 characters"
+                    aria-label="Search trip requests by full ticket code or last 4 characters"
+                  />
+                </label>
                 <div className="driver-table-scroll">
                   <table className="driver-reference-table">
                     <thead><tr><th>Request</th><th>Travel Date</th><th>Route</th><th>Passengers</th><th>Status</th><th>Action</th></tr></thead>
                     <tbody>
                       {userData.loading ? (
                         <tr><td colSpan="6">Loading your requests…</td></tr>
-                      ) : userData.tickets.length ? userData.tickets.map((ticket) => {
-                        const ticketId = getField(ticket, ['ticket_number', 'ticket_code', 'id']);
+                      ) : filteredDriverRequests.length ? filteredDriverRequests.map((ticket) => {
+                        const ticketId = getField(ticket, ['ticket_code', 'ticket_number', 'id']);
                         const linkedTrip = userData.schedules.find((trip) => trip.ticket_id === ticket.id);
                         return (
                           <tr key={ticket.id}>
@@ -7259,7 +7371,13 @@ function App() {
                           </tr>
                         );
                       }) : (
-                        <tr><td colSpan="6">No trip requests have been submitted from this account.</td></tr>
+                        <tr>
+                          <td colSpan="6">
+                            {userData.tickets.length
+                              ? `No trip requests match "${driverTicketSearch.trim()}".`
+                              : 'No trip requests have been submitted from this account.'}
+                          </td>
+                        </tr>
                       )}
                     </tbody>
                   </table>
@@ -7912,7 +8030,7 @@ function App() {
       .filter((group) => !normalizedAccountSearch || group.accounts.length > 0);
     const filteredAccountCount = accountGroups.reduce((total, group) => total + group.accounts.length, 0);
     const filteredRegistrationRequests = registrationRequests.filter((request) => (
-      request.status !== 'account_created'
+      !['account_created', 'rejected'].includes(String(request.status || '').toLowerCase())
       && (accountRoleFilter === 'all' || accountRoleFilter === request.requested_role)
       && (!normalizedAccountSearch || [
         request.employee_id,
@@ -7964,13 +8082,10 @@ function App() {
         requesterProfile?.full_name,
         requesterProfile?.username,
         requesterAccount?.full_name,
-        requesterAccount?.username,
-        ticket.ticket_code,
-        ticket.ticket_number,
-        ticket.id
+        requesterAccount?.username
       ].some((value) => String(value || '').toLowerCase().includes(
         normalizedApprovedTicketHistorySearch
-      ));
+      )) || matchesTicketReferenceSearch(normalizedApprovedTicketHistorySearch, ticket);
     };
     const approvedTicketHistoryDateRangeInvalid = Boolean(
       approvedTicketHistoryFrom
@@ -8460,7 +8575,7 @@ function App() {
                     <strong>{userData.profile?.full_name || 'Admin'}</strong>
                     <small>{userData.profile?.department || 'System Administrator'}</small>
                   </span>
-                  <span aria-hidden="true">⌄</span>
+                  <span aria-hidden="true"><ChevronDown size={14} /></span>
                 </button>
                 <button type="button" className="admin-signout-button" onClick={handleSignOut}>Sign out</button>
                 {isAdminNotificationsOpen && (
@@ -8840,40 +8955,33 @@ function App() {
                     <div>
                       <span className="admin-it-support-eyebrow">ADMIN SUPPORT</span>
                       <h2 id="admin-it-support-title">IT Team Contact</h2>
-                      <p>Need help with the system? Contact details will be added here.</p>
+                      <p>Need help with the system? Contact any IT team member by phone or Facebook.</p>
                     </div>
                   </div>
-                  <span className="admin-it-support-badge">Details coming soon</span>
+                  <span className="admin-it-support-badge">6 team members</span>
                 </div>
                 <div className="admin-it-support-details">
-                  <div className="admin-it-support-detail">
-                    <UserRound size={17} aria-hidden="true" />
-                    <div>
-                      <span>Contact person</span>
-                      <strong>To be added</strong>
+                  {adminSupportContacts.map((contact) => (
+                    <div className="admin-it-support-detail" key={contact.phone}>
+                      <UserRound size={17} aria-hidden="true" />
+                      <div>
+                        <strong>{contact.name}</strong>
+                        <a className="admin-it-support-contact-link" href={`tel:${contact.phone}`}>
+                          <Phone size={14} aria-hidden="true" />
+                          {contact.phone}
+                        </a>
+                        <a
+                          className="admin-it-support-contact-link"
+                          href={contact.facebook}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <ExternalLink size={14} aria-hidden="true" />
+                          Facebook profile
+                        </a>
+                      </div>
                     </div>
-                  </div>
-                  <div className="admin-it-support-detail">
-                    <Phone size={17} aria-hidden="true" />
-                    <div>
-                      <span>Phone number</span>
-                      <strong>To be added</strong>
-                    </div>
-                  </div>
-                  <div className="admin-it-support-detail">
-                    <ExternalLink size={17} aria-hidden="true" />
-                    <div>
-                      <span>Facebook page</span>
-                      <strong>Link to be added</strong>
-                    </div>
-                  </div>
-                  <div className="admin-it-support-detail">
-                    <Mail size={17} aria-hidden="true" />
-                    <div>
-                      <span>Email address</span>
-                      <strong>To be added</strong>
-                    </div>
-                  </div>
+                  ))}
                 </div>
               </section>
               </div>
@@ -9742,8 +9850,8 @@ function App() {
                     type="search"
                     value={approvedTicketHistorySearch}
                     onChange={(event) => setApprovedTicketHistorySearch(event.target.value)}
-                    placeholder="Full name, username, or ticket number"
-                    aria-label="Search by full name, username, or ticket number"
+                    placeholder="Name, username, or full TKT / last 4"
+                    aria-label="Search by name, username, full ticket code, or its last 4 characters"
                   />
                 </span>
               </label>
